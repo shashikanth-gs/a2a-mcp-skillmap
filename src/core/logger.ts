@@ -20,7 +20,7 @@ export type LogLevel =
 
 export interface LoggerOptions {
   level?: LogLevel;
-  /** Destination (stdout by default). Useful for tests. */
+  /** Destination (stderr by default). Useful for tests. */
   destination?: pino.DestinationStream;
   /** Additional keys whose values should be redacted. */
   extraRedactPaths?: string[];
@@ -49,7 +49,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       },
       base: undefined, // omit pid/hostname for compact logs
     },
-    options.destination,
+    options.destination ?? process.stderr,
   );
 }
 
