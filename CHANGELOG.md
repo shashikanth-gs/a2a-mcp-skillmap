@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
+
 ### Added
 - Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.
 - Per-agent `name` aliases provide stable tool prefixes independently of card names. `--require-all` enables strict startup.
