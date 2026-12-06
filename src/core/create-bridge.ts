@@ -77,11 +77,12 @@ export function createBridge(config: BridgeConfig, options: CreateBridgeOptions)
   const registryStore = options.registryStore ?? new MemoryRegistryStore();
   const taskStore = options.taskStore ?? new MemoryTaskStore();
 
+  const logger = createLogger({ level: config.logging.level, destination: process.stderr });
   const registry = new AgentRegistry({
-    ...(options.agentResolver !== undefined ? { resolver: options.agentResolver } : {}),
+    resolver: options.agentResolver ?? new AgentResolver({ logger }),
     store: registryStore,
     requireAll: config.requireAllAgents,
-    logger: createLogger({ level: config.logging.level, destination: process.stderr }),
+    logger,
     retry: {
       maxAttempts: config.retry.maxAttempts,
       initialDelayMs: config.retry.initialDelayMs,

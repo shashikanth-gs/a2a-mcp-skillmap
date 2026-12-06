@@ -54,7 +54,13 @@ export function validateAgentEndpoint(
   const configured = parseAgentUrl(configuredUrl);
   const url = parseAgentUrl(value);
   const sameOrigin = configured.origin === url.origin;
-  const allowed = policy.allowedHosts?.some((host) => host.toLowerCase() === url.host);
+  // `URL.host` omits a default port, so `example.com:443` and `example.com`
+  // name the same HTTPS endpoint.
+  const explicit = `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+  const allowed = policy.allowedHosts?.some((host) => {
+    const name = host.toLowerCase();
+    return name === url.host || name === explicit;
+  });
   if (!sameOrigin && !allowed) {
     throw new Error(
       `Agent endpoint origin ${url.origin} is outside the configured origin and allowedHosts`,

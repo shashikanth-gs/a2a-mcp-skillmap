@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import { DefaultAgentCardResolver } from '@a2a-js/sdk/client';
 import type { AgentCard } from '@a2a-js/sdk';
+import type { Logger } from '../core/logger.js';
 import type { AgentAuthProvider, AgentConnectionPolicy, ResolvedAgent } from '../types/index.js';
 import { normalizeSkills, type A2AAgentMeta, type A2AInputSkill } from './skill-normalizer.js';
 import {
@@ -115,6 +116,8 @@ export type AgentCardFetcher = (
 export interface AgentResolverOptions {
   /** Custom fetcher; default probes well-known paths via `fetch`. */
   fetcher?: AgentCardFetcher;
+  /** Receives a warning for each card interface the endpoint policy leaves out. */
+  logger?: Pick<Logger, 'warn'>;
 }
 
 type ProtocolVersion = '1.0' | '0.3';
@@ -134,10 +137,12 @@ interface CachedAgentCard extends FetchedAgentCard {
 
 export class AgentResolver {
   private readonly fetcher?: AgentCardFetcher;
+  private readonly logger?: Pick<Logger, 'warn'>;
   private readonly lastCards = new Map<string, CachedAgentCard>();
 
   constructor(options: AgentResolverOptions = {}) {
     this.fetcher = options.fetcher;
+    this.logger = options.logger;
   }
 
   /** Fetch + validate + normalize. Returns a `ResolvedAgent`. */
@@ -187,7 +192,9 @@ export class AgentResolver {
     let a2aCard: AgentCard | undefined;
     if (!this.fetcher) {
       try {
-        a2aCard = prepareAgentCard(fetched.raw, agentUrl, fetched.cardUrl, policy);
+        a2aCard = prepareAgentCard(fetched.raw, agentUrl, fetched.cardUrl, policy, (skipped) =>
+          this.logger?.warn({ agentUrl, ...skipped }, 'Ignoring an agent card interface'),
+        );
       } catch (error) {
         throw new AgentResolutionError(
           error instanceof Error ? error.message : 'Invalid agent endpoint',
@@ -313,11 +320,18 @@ export async function defaultAgentCardFetcher(
 
 const sdkCardResolver = new DefaultAgentCardResolver({ legacyCompat: { enabled: true } });
 
+/**
+ * Normalize a card and keep the interfaces the bridge may use: JSON-RPC or
+ * REST, A2A 1.0 or 0.3, on the configured origin or an allowed host. An
+ * interface outside the endpoint policy is left out and reported through
+ * `onSkipped`; the card is rejected only when no usable interface remains.
+ */
 export function prepareAgentCard(
   raw: unknown,
   agentUrl: string,
   cardUrl: string,
   policy?: AgentConnectionPolicy,
+  onSkipped?: (skipped: { interfaceUrl: string; reason: string }) => void,
 ): AgentCard {
   const legacy =
     raw && typeof raw === 'object' && 'url' in raw && !('supportedInterfaces' in raw)
@@ -340,17 +354,29 @@ export function prepareAgentCard(
         }
       : raw;
   const card = sdkCardResolver.normalizeAgentCard(legacy);
+  const reasons: string[] = [];
   const interfaces = (card?.supportedInterfaces ?? [])
     .filter((entry) => /^(?:JSONRPC|HTTP\+JSON)$/i.test(entry.protocolBinding))
     .flatMap((entry) => {
       const version = /^(1\.0|0\.3)(?:\.\d+)?$/.exec(entry.protocolVersion)?.[1];
       if (!version || (policy?.protocolVersion && policy.protocolVersion !== version)) return [];
-      const endpoint = parseAgentUrl(entry.url, cardUrl);
-      const url = validateAgentEndpoint(agentUrl, endpoint.href, policy);
-      return [{ ...entry, url: url.href, protocolVersion: version }];
+      try {
+        const endpoint = parseAgentUrl(entry.url, cardUrl);
+        const url = validateAgentEndpoint(agentUrl, endpoint.href, policy);
+        return [{ ...entry, url: url.href, protocolVersion: version }];
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Invalid agent endpoint';
+        reasons.push(reason);
+        onSkipped?.({ interfaceUrl: String(entry.url), reason });
+        return [];
+      }
     });
   if (interfaces.length === 0) {
-    throw new Error('Agent card offers no compatible JSON-RPC or REST interface');
+    throw new Error(
+      reasons.length > 0
+        ? `Agent card offers no usable JSON-RPC or REST interface: ${reasons[0]}`
+        : 'Agent card offers no compatible JSON-RPC or REST interface',
+    );
   }
   return { ...card, supportedInterfaces: interfaces };
 }
