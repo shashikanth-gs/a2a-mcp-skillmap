@@ -201,7 +201,7 @@ export class BridgeEngine {
     };
 
     if (TASK_TOOLS.has(name)) {
-      return this.callTaskTool(name, args, projectionContext, options.signal);
+      return this.callTaskTool(name, args, projectionContext, options.signal, options.onProgress);
     }
 
     const source = this.toolGenerator.resolveToolSource(name);
@@ -277,6 +277,7 @@ export class BridgeEngine {
     args: Record<string, unknown>,
     ctx: ProjectionContext,
     signal?: AbortSignal,
+    onProgress?: (message: string) => void,
   ): Promise<CallToolResult> {
     const taskId = typeof args.taskId === 'string' ? args.taskId : '';
     const error = (code: string, message: string) =>
@@ -344,7 +345,11 @@ export class BridgeEngine {
         );
       }
       try {
-        const updated = await this.runtime.reply(task, reply, ctx.correlationId);
+        const updated = await this.runtime.reply(task, reply, ctx.correlationId, {
+          syncBudgetMs: this.syncBudgetMs,
+          signal,
+          onProgress,
+        });
         return this.taskOutput(updated, ctx, error);
       } catch (err) {
         return error('TASK_REPLY_FAILED', err instanceof Error ? err.message : String(err));
@@ -398,7 +403,9 @@ export class BridgeEngine {
     correlationId: string,
     signal?: AbortSignal,
   ): Promise<BridgeTask> {
-    if (!this.dispatcher.getTask || task.a2aTaskId === PENDING_TASK_ID) return task;
+    if (!this.dispatcher.getTask || task.a2aTaskId === PENDING_TASK_ID || this.runtime.hasActiveStream(task.taskId)) {
+      return task;
+    }
     try {
       const fresh = await this.dispatcher.getTask({
         agentUrl: task.agentUrl,

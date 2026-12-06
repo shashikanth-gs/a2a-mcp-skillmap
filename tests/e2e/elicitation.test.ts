@@ -3,14 +3,15 @@ import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { startHttpBridge, startStdioBridge, startWrapper } from './harness.js';
 
 test.each([
-  ['stdio', startStdioBridge, 'once'],
-  ['stateful HTTP', startHttpBridge, 'no'],
-] as const)('elicits an explicit approval choice over %s', async (_name, startBridge, optionId) => {
+  ['stdio', startStdioBridge, 'once', { form: {} }],
+  ['stateful HTTP', startHttpBridge, 'no', { form: {} }],
+  ['legacy stdio', startStdioBridge, 'once', {}],
+] as const)('elicits an explicit approval choice over %s', async (_name, startBridge, optionId, elicitation) => {
   const wrapper = await startWrapper({ mode: 'ask' });
   try {
     const bridge = await startBridge(wrapper.url, {
       config: { http: { stateful: true } },
-      capabilities: { elicitation: { form: {} } },
+      capabilities: { elicitation },
     });
     try {
       const prompts: string[] = [];

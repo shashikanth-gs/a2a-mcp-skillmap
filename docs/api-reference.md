@@ -117,7 +117,7 @@ new AgentRegistry({ resolver, store?, retry?, scheduler?, authProviders? })
 
 ### `DefaultA2ADispatcher`
 
-Backed by `@a2a-js/sdk`'s `A2AClient`. Caches clients by URL.
+Uses the A2A SDK 1.x `ClientFactory` for JSON-RPC and REST. It applies the configured per-agent connection policy and caches clients by URL. Card refresh invalidates the client when its advertised interface changes.
 
 ## Core components
 

@@ -19,7 +19,7 @@ The latest minor release of the current major line receives security fixes. Olde
 
 | Version | Supported |
 |---|---|
-| 0.2.x | ✓ |
+| 1.0.x | ✓ |
 
 ## Scope + design
 

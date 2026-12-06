@@ -17,6 +17,7 @@ All flags can also be supplied via environment variables or a JSON configuration
 | `--max-tasks <n>` | — | `maxTasks` | `1000` | Maximum tracked tasks. Terminal tasks can be evicted early to admit new tasks. |
 | `--config <path>` | — | — | — | Path to a JSON config file. |
 | `--require-all` | — | `requireAllAgents` | `false` | Fail startup when a configured agent cannot be resolved. |
+| `--card-refresh-ms <ms>` | — | `cardRefreshMs` | `0` | How often to refresh available agents. Unavailable agents are retried after partial startup. |
 | `--log-level <level>` | `A2A_MCP_LOG_LEVEL` | `logging.level` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` \| `fatal` |
 
 ## Additional env vars
@@ -34,6 +35,8 @@ These have no direct CLI flag; set via env or config.
 | `A2A_MCP_PARENT_AGENT_ID` | `propagation.parentAgentId` | — |
 
 ## Per-agent auth (config file only)
+
+Use `agents[].headers` for gateway or tenant headers. JSON config string values support `${ENV}` and `${ENV:-default}`. Each agent can set `protocolVersion`, `transport`, `allowedHosts`, `blockPrivateNetworks`, `cardTimeoutMs`, and `requestTimeoutMs`. See the [README configuration example](../README.md#2-multiple-agents-over-http-with-a-config-file).
 
 CLI flags cannot carry per-agent credentials. Set them in the file or via environment variables your deployment pipeline injects.
 

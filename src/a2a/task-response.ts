@@ -11,6 +11,11 @@ import type { A2ADispatchResponse } from '../core/invocation-runtime.js';
 import type { WaitingRequest } from '../types/index.js';
 
 export const TRACE_EXTENSION_URI = 'urn:x-a2a:trace:v1';
+const DELIVERY_RESULT_META_KEY = 'urn:a2a-wrapper:delivery-result:v1';
+
+export function isDeliveryReceipt(result: SendMessageResult | undefined): boolean {
+  return !!result && 'messageId' in result && !!result.metadata?.[DELIVERY_RESULT_META_KEY];
+}
 
 function normalizePart(part: Part): Record<string, unknown>[] {
   const metadata = part.metadata ? { metadata: part.metadata } : {};

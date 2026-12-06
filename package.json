@@ -16,7 +16,8 @@
     "dist",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/migration-1.0.md"
   ],
   "engines": {
     "node": ">=20"

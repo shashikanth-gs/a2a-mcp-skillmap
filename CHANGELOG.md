@@ -7,52 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Release tooling
-- Prepare versions with Changesets and publish through a reviewed GitHub Actions environment with npm OIDC and provenance.
-
-### Security
-- Upgrade Zod to 4.6.7 while preserving bridge configuration defaults and validation.
-- Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
-
 ### Added
-- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
-- Retry unavailable agents in the background and optionally refresh available agent cards using ETags. Update MCP tools and notify connected clients when declarations change.
-- Use A2A streaming for agents that advertise it, preserving task state across the sync budget and reconnecting interrupted subscriptions. A2A status text is available for MCP progress notifications and is logged when a progress callback is absent.
-- Discover A2A v1.0 and v0.3 cards and use JSON-RPC or REST via the A2A SDK 1.x. An agent can explicitly select a protocol version or prefer a transport.
-- Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.
-- Per-agent `name` aliases provide stable tool prefixes independently of card names. `--require-all` enables strict startup.
-- Keyless end-to-end tests drive the built CLI against a real wrapper over stdio and HTTP on Node 20 and 22. A weekly workflow checks compatibility with the latest wrapper release.
-- **Trace-context forwarding to sub-agents.** The caller's W3C trace context is read from each tool call, from `params._meta.traceparent` (Copilot, stdio and HTTP) or an HTTP `traceparent` header (Claude Code, HTTP), validated strictly, and forwarded to the sub-agent as an HTTP `traceparent`/`tracestate` header and in `message.metadata`. Calls with no context behave exactly as before.
-- **CLIENT span per delegated call** when a tracer is registered (`setOtelTracer`); its context is the one forwarded. New `setOtelApi()` for environments where the optional `@opentelemetry/api` peer cannot be dynamically imported.
-- **Caller attribution.** New `propagation` config (`forwardTraceContext`, `parentAgentId`, `propagatedMetadata`; env `A2A_MCP_TRACE_FORWARDING`, `A2A_MCP_PARENT_AGENT_ID`). `parentAgentId` and a bounded, redacted `propagatedMetadata` are sent as `metadata.parent_agent_id` / `metadata.propagated_metadata`.
+
+- Discover A2A 1.0 and 0.3 cards and use JSON-RPC or REST through A2A SDK 1.x.
+- Stream status from streaming agents, resume interrupted subscriptions, and send MCP progress to clients that request it.
+- Retry unavailable agents after partial startup. Configure ETag-based refresh for healthy agents. Connected stdio and stateful HTTP clients receive tool-list changes.
+- Use an optional per-agent name for stable tool prefixes, and set per-agent headers with environment variable substitution.
+- Return waiting approval and authentication states in tool results. Reply to an input request with task_reply, or use form elicitation on stdio and on opt-in stateful HTTP.
+- Bound completed task retention and the number of tracked tasks.
+- Forward trace context and caller attribution to sub-agents. Programmatic integrations can register an OpenTelemetry tracer for client spans.
+- Test the built bridge against a keyless real-wrapper server on Node 20 and 22, including a weekly compatibility check with the latest wrapper version.
+
+### Changed
+
+- Keep artifact as the default response mode. Successful results expose the remote conversation ID in artifact, compact, raw and structured responses. Artifact mode adds task and session metadata alongside the MCP blocks.
+- Serve healthy agents when others are unavailable. Use --require-all to require successful discovery of every configured agent.
+- Migrate custom A2A client factories to the A2A SDK 1.x interface and project schemas using Zod 4.
+- Use Changesets for version PRs and gated npm OIDC publishing with provenance.
 
 ### Fixed
-- Startup serves healthy agents even when another configured agent is unavailable. Unavailable agents are logged to stderr with the resolution error.
-- **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
 
-- **Session continuity and deferred task tracking.** Every response mode exposes the A2A context as `sessionId`. The bridge attaches delayed remote task acknowledgements and retains the final response for polling.
-- **Remote cancellation.** `task_cancel` sends A2A cancellation and reports the resulting state. Requests made before acknowledgement are retried when the remote task ID becomes known.
-
-### Added
-- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
-- **Waiting requests.** `input-required` and `auth-required` surface the original request. `task_reply` sends an explicit answer to the same input-required task; authentication takes place directly with the agent.
-- **Task retention.** Terminal tasks expire after `taskRetentionMs`, and the bridge tracks at most `maxTasks` tasks. The CLI accepts `--task-retention-ms` and `--max-tasks`.
-### Security
-- Apply per-agent outbound connection policy to programmatic bridge instances as well as the CLI.
-- Scope outbound credentials to the configured agent origin. Validate advertised endpoints and card redirects, enforce request deadlines, and support optional blocking of private network addresses.
-- MCP initialization reports the installed package version on stdio and HTTP.
-- **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
+- Log structured diagnostics exclusively on stderr and honor the configured log level. Tool invocation logs omit prompts and arguments.
+- Report the installed package version over both MCP transports.
+- Preserve the remote conversation across calls. Attach late acknowledgements to deferred tasks so callers can poll or cancel them.
+- Send task cancellation to the remote agent, including on MCP client cancellation during a streaming call.
+- Serve consecutive MCP requests over stateless HTTP using a transport per request.
 
 ### Security
-- HTTP binds to `127.0.0.1` by default, validates Host and Origin, and requires inbound authentication for non-loopback binds.
 
-### Tests
-- Verify task operations against the keyless wrapper, including sessions across projection modes, approval choices, remote cancellation, and expiration. Enforce statement coverage for the dispatcher and task runtime.
+- Bind HTTP to loopback by default, require inbound authentication on non-loopback binds, and validate Host and Origin.
+- Scope outbound credentials to the configured origin, validate advertised interfaces and redirects, and apply per-agent deadlines and optional private-network blocking.
+- Upgrade the MCP SDK to 1.32.2, Zod to 4.6.7 and affected production transitive dependencies.
+
 
 ## [0.2.1] — 2026-05-13
 
 ### Added
-- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - **Session continuity.** Every tool now accepts an optional `sessionId` parameter. The bridge maps it to the A2A `contextId` and previous `taskId`, enabling multi-turn conversations with remote agents. The `sessionId` is returned in every response so clients can pass it back on follow-up calls.
 - **Running-task guard.** If a task is already running on the same session, new invocations are rejected with a `SESSION_TASK_RUNNING` error — preventing race conditions on the agent side.
 - **`--sync-budget-ms` CLI flag.** The sync budget was previously only configurable via env var or config file; it's now a first-class CLI option.
@@ -73,7 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.0] — 2026-05-09
 
 ### Added
-- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - **`artifact` response mode — new default.** Multimodal unwrapping: every A2A part becomes a native MCP content block. `text` parts → text blocks; `file` parts with inline image/audio bytes → `image` / `audio` blocks; `file` parts with URIs → `resource_link` blocks; `data` parts → stringified-JSON text blocks. Non-image/non-audio inline files degrade to `[file: <name>]` placeholders (no base64 blobs inlined). Parts from multiple artifacts are flattened in order. See the [operator guide](docs/operator-guide.md#response-modes) for a side-by-side multimodal example.
 - Task management tools renamed `task.status` → `task_status`, `task.result` → `task_result`, `task.cancel` → `task_cancel` so names satisfy strict MCP clients (VS Code enforces `^[a-z0-9_-]+$`).
 - Zero-skill agent handling: new `fallbackTool` config (`none` | `message`, default `message`) synthesizes a `{agent}__message` tool whose description carries the agent's identity, so clients can still talk to agents that advertise no skills.
@@ -100,7 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] — 2026-04-23
 
 ### Added
-- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - Initial public release.
 - Canonical model + Zod-validated `BridgeConfig` schema with three-tier precedence loader (CLI > env > file).
 - A2A layer: `AgentResolver`, `SkillNormalizer` (JSON Schema draft-07 subset → Zod), `DefaultA2ADispatcher` backed by `@a2a-js/sdk`.

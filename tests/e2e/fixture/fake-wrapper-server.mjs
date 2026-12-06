@@ -66,7 +66,7 @@ const handle = await createProviderServer(
     server: { port: options.port ?? 0, hostname: '127.0.0.1', advertiseHost: '127.0.0.1' },
   },
   provider,
-  { registry: { interactionPolicy: { mode: options.mode } } },
+  { registry: { interactionPolicy: { mode: options.mode, timeoutMs: options.interactionTimeoutMs } } },
 );
 if (!handle.server.listening) await once(handle.server, 'listening');
 

@@ -89,7 +89,7 @@ Then start the bridge against that file:
 npx a2a-mcp-skillmap --config ./bridge.json
 ```
 
-The bridge retries unavailable agents in the background after a successful startup. Set `cardRefreshMs` or `--card-refresh-ms` to periodically check available agents. The default `0` disables periodic checks for available agents. Failed checks preserve the last valid card. Stdio clients receive `notifications/tools/list_changed` when the available tools change.
+The bridge retries unavailable agents in the background after a successful startup. Set `cardRefreshMs` or `--card-refresh-ms` to periodically check available agents. The default `0` disables periodic checks for available agents. Failed checks preserve the last valid card. Connected stdio and stateful HTTP clients receive `notifications/tools/list_changed` when the available tools change.
 
 The bridge supports A2A 1.0 and 0.3 over JSON-RPC and REST. It requests a 1.0 card by default and accepts a 0.3 card. Set `protocolVersion` to `"0.3"` or `"1.0"` to pin an agent's version. The default transport preference is JSON-RPC then REST. Set `transport: "rest"` in an agent entry to prefer REST.
 
@@ -242,6 +242,8 @@ If a previous task on the same session is still running, the bridge rejects the 
 
 When the agent returns `input-required`, the result includes `taskId` and a `waiting` object. Call `task_reply` with `{ taskId, message }` for a text answer or `{ taskId, interactionId, optionId }` to choose an advertised option. An `auth-required` result calls for authentication directly with the agent.
 
+Clients with MCP form elicitation can present the answer prompt over stdio or HTTP with `http.stateful: true`. Declining or dismissing the form leaves the task available for explicit reply or cancellation while the agent is still accepting input.
+
 ---
 
 ## Sync budget
@@ -272,11 +274,28 @@ When the budget expires:
 
 ---
 
-## Requirements
+## Compatibility
 
-- Node.js `>=20`
-- ESM (`"type": "module"`)
-- Peer dep `@opentelemetry/api` is optional — only needed if you wire a tracer
+| Component | Support |
+| --- | --- |
+| A2A | 1.0 and 0.3 agent cards and operations via `@a2a-js/sdk` 1.3.0 |
+| A2A transports | JSON-RPC and HTTP+JSON (REST). SSE for agents advertising streaming |
+| MCP | Stdio and Streamable HTTP via `@modelcontextprotocol/sdk` 1.32.2 |
+| Node.js | ESM on Node.js 20 or newer. CI covers Node 20 and 22 |
+| a2a-wrapper | CI exercises `@a2a-wrapper/core` 3.1.0. A weekly workflow checks the latest wrapper |
+
+## Stability
+
+Starting with 1.0, the documented CLI flags and exit codes, configuration schema, tool names and their input and output shapes, task tools and states, error codes, and runtime defaults are the public contract. Breaking changes to that contract require a major release. MCP defaults to stdio, HTTP binds to `127.0.0.1`, responses use `artifact` mode, and logs go to stderr at `info` level. See the [migration guide](docs/migration-1.0.md) for the changes from 0.2.x.
+
+## Known limitations
+
+- Task and stateful HTTP session records live in memory and are lost on restart. Conversation context is maintained by the remote agent.
+- If a card's endpoint, protocol binding, version, or tenant changes, drain active tasks before switching the card. A live subscription keeps its connection while subsequent task operations use the refreshed route.
+- Agents without streaming are queried for status during task polling. A running task can be cancelled once its remote ID is available.
+- OAuth, mTLS and gRPC are outside the built-in transports and authentication schemes.
+- Native wrapper discovery uses the skillmap version pinned in the wrapper. The standalone MCP bridge can be configured independently. A wrapper must pass the per-agent `name` to use it as the prefix.
+- The bridge projects a subset of JSON Schema draft-07 for tool inputs. OpenTelemetry requires a programmatically registered tracer and the optional `@opentelemetry/api` peer.
 
 ---
 

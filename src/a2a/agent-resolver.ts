@@ -319,7 +319,20 @@ export function prepareAgentCard(
   cardUrl: string,
   policy?: AgentConnectionPolicy,
 ): AgentCard {
-  const card = sdkCardResolver.normalizeAgentCard(raw);
+  const legacy = raw && typeof raw === 'object' && 'url' in raw && !('supportedInterfaces' in raw)
+    ? {
+        description: '',
+        protocolVersion: '0.3.0',
+        capabilities: {},
+        defaultInputModes: [],
+        defaultOutputModes: [],
+        ...raw,
+        ...('skills' in raw && Array.isArray(raw.skills)
+          ? { skills: raw.skills.map((skill: object) => ({ description: '', tags: [], ...skill })) }
+          : {}),
+      }
+    : raw;
+  const card = sdkCardResolver.normalizeAgentCard(legacy);
   const interfaces = (card?.supportedInterfaces ?? [])
     .filter((entry) => /^(?:JSONRPC|HTTP\+JSON)$/i.test(entry.protocolBinding))
     .flatMap((entry) => {

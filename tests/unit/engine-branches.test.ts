@@ -415,4 +415,46 @@ describe('BridgeEngine async remote lifecycle', () => {
       'input-required',
     );
   });
+
+  it('keeps a slow text reply on the same task and reads the live stream state', async () => {
+    const pending = deferredResponse();
+    const getTask = vi.fn(async () => completed);
+    const onProgress = vi.fn();
+    const dispatch = vi.fn<A2ADispatcher['dispatch']>()
+      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } })
+      .mockImplementationOnce(({ onAcknowledged, onProgress: emitProgress }) => {
+        onAcknowledged?.({ ...task, streaming: true, statusMessage: 'reply underway' });
+        emitProgress?.('reply underway');
+        return pending.promise;
+      });
+    const { engine } = await makeBridge({ dispatch, getTask }, { syncBudgetMs: 5 });
+    const { taskId } = tracked(await engine.callTool(tool, {}));
+    const reply = await engine.callTool('task_reply', { taskId, message: 'yes' }, { onProgress });
+    expect(reply.structuredContent).toMatchObject({ taskId, taskState: 'running' });
+    expect(onProgress).toHaveBeenCalledWith('reply underway');
+    const status = await engine.callTool('task_status', { taskId });
+    expect(status.structuredContent).toMatchObject({ taskId, taskState: 'running' });
+    expect(getTask).not.toHaveBeenCalled();
+    pending.resolve(completed);
+    await expect.poll(() => engine.callTool('task_result', { taskId })).toMatchObject({
+      structuredContent: { taskId, taskState: 'completed' },
+    });
+  });
+
+  it('cancels the known remote task if the client aborts a reply', async () => {
+    const cancelTask = vi.fn(async () => cancelled);
+    const dispatch = vi.fn<A2ADispatcher['dispatch']>()
+      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } })
+      .mockImplementationOnce(({ signal }) => new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }));
+    const { engine } = await makeBridge({ dispatch, cancelTask }, { syncBudgetMs: 0 });
+    const { taskId } = tracked(await engine.callTool(tool, {}));
+    const controller = new AbortController();
+    const reply = engine.callTool('task_reply', { taskId, message: 'yes' }, { signal: controller.signal });
+    await expect.poll(() => dispatch.mock.calls.length).toBe(2);
+    controller.abort();
+    await expect(reply).resolves.toMatchObject({ isError: true });
+    expect(cancelTask).toHaveBeenCalledWith(expect.objectContaining({ a2aTaskId: 'remote' }));
+  });
 });

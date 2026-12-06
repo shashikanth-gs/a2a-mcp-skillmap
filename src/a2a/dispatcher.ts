@@ -27,7 +27,7 @@ import {
 import { startClientSpan } from '../core/telemetry.js';
 import { defaultAgentCardFetcher, prepareAgentCard } from './agent-resolver.js';
 import { createAgentFetch } from './agent-fetch.js';
-import { normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
+import { isDeliveryReceipt, normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
 import { dispatchStreaming } from './stream-dispatch.js';
 
 export interface DispatcherPropagation {
@@ -128,9 +128,7 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
     };
     try {
       const result = await runWithOutboundTrace(carrier, async () => {
-        // A continuation stream may initially replay the input-required status
-        // it is answering. Use sendMessage to receive the post-reply state.
-        if (!params.reply && this.cards.get(params.agentUrl)?.capabilities?.streaming) {
+        if (this.cards.get(params.agentUrl)?.capabilities?.streaming) {
           return dispatchStreaming(
             client,
             request,
@@ -144,7 +142,12 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
               }),
           );
         }
-        return normalizeRemoteResult(await client.sendMessage(request, { signal: params.signal }));
+        const options = { signal: params.signal };
+        const response = await client.sendMessage(request, options);
+        if (params.reply && params.a2aTaskId && isDeliveryReceipt(response)) {
+          return normalizeRemoteTask(await client.getTask({ id: params.a2aTaskId, tenant: '' }, options));
+        }
+        return normalizeRemoteResult(response);
       });
       span.end();
       return result;

@@ -71,6 +71,7 @@ export type A2ADispatchResponse =
       waiting?: WaitingRequest;
       /** Human-readable status from the A2A agent (e.g. "querying data…"). */
       statusMessage?: string;
+      streaming?: boolean;
     }
   | {
       kind: 'error';
@@ -106,6 +107,7 @@ export interface A2ADispatcher {
     /** A2A taskId to continue a previous task conversation. */
     a2aTaskId?: string;
     reply?: TaskReply;
+    replyInteractionId?: string;
     signal?: AbortSignal;
     onAcknowledged?: (response: A2ADispatchTaskHandle) => void;
     onProgress?: (message: string) => void;
@@ -192,6 +194,7 @@ export class InvocationRuntime {
   private readonly pendingCancellations = new Set<string>();
   private readonly cancellations = new Map<string, Promise<BridgeTask>>();
   private readonly replies = new Set<string>();
+  private readonly streamingTasks = new Set<string>();
 
   constructor(options: InvocationRuntimeOptions) {
     this.dispatcher = options.dispatcher;
@@ -308,6 +311,7 @@ export class InvocationRuntime {
           if (cancelOnAcknowledgement) cancelRemote(response);
           if (deferredTask) {
             const updated = this.applyResponse(deferredTask, response, correlationId);
+            if (response.streaming) this.streamingTasks.add(updated.taskId);
             if (
               this.pendingCancellations.delete(updated.taskId) &&
               !isTerminalTaskState(updated.state)
@@ -361,6 +365,7 @@ export class InvocationRuntime {
           contextId,
         );
         deferredTask = acknowledged ? this.applyResponse(task, acknowledged, correlationId) : task;
+        if (acknowledged?.streaming) this.streamingTasks.add(task.taskId);
         void this.finishDeferred(task.taskId, dispatch, correlationId, startedAt);
         return this.track(deferredTask, correlationId, durationMs);
       }
@@ -467,22 +472,59 @@ export class InvocationRuntime {
     });
   }
 
-  async reply(task: BridgeTask, reply: TaskReply, correlationId: string): Promise<BridgeTask> {
+  hasActiveStream(taskId: string): boolean {
+    return this.streamingTasks.has(taskId);
+  }
+
+  async reply(
+    task: BridgeTask,
+    reply: TaskReply,
+    correlationId: string,
+    options: { syncBudgetMs?: number; signal?: AbortSignal; onProgress?: (message: string) => void } = {},
+  ): Promise<BridgeTask> {
+    const { syncBudgetMs = 0, signal, onProgress } = options;
+    signal?.throwIfAborted();
     if (this.replies.has(task.taskId)) throw new Error('A reply is already in progress');
     this.replies.add(task.taskId);
-    try {
-      const response = await this.dispatcher.dispatch({
+    const onAbort = () => {
+      void this.cancel(task, correlationId).catch(() => {
+        this.log.warn({ correlationId }, 'Could not cancel the task during reply');
+      });
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let waitingForReply = true;
+    const pending = Promise.resolve().then(() => this.dispatcher.dispatch({
         ...this.taskRequest(task, correlationId),
         contextId: task.contextId,
         skillId: task.skillId,
         args: {},
         reply,
-      });
+        replyInteractionId: task.waiting?.interactionId,
+        signal,
+        onAcknowledged: (response) => {
+          this.applyResponse(task, response, correlationId);
+          if (response.streaming) this.streamingTasks.add(task.taskId);
+        },
+        onProgress: onProgress ? (message) => { if (waitingForReply) onProgress(message); } : undefined,
+    })).then((response) => {
       // Leave the waiting request available when the send failed at the RPC level.
       if (response.kind === 'error' && !response.a2aTaskId) throw new Error(response.message);
       return this.applyResponse(task, response, correlationId);
-    } finally {
+    }).finally(() => {
       this.replies.delete(task.taskId);
+      this.streamingTasks.delete(task.taskId);
+    });
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      if (syncBudgetMs === 0) return await pending;
+      const budget = new Promise<BridgeTask>((resolve) => {
+        timeout = setTimeout(() => resolve(this.taskManager.getTask(task.taskId) ?? task), syncBudgetMs);
+      });
+      return await Promise.race([pending, budget]);
+    } finally {
+      waitingForReply = false;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 
@@ -565,6 +607,7 @@ export class InvocationRuntime {
       this.log.warn({ correlationId, taskId }, 'Deferred task update failed');
     } finally {
       this.pendingCancellations.delete(taskId);
+      this.streamingTasks.delete(taskId);
     }
   }
 

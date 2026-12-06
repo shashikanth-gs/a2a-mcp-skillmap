@@ -36,6 +36,27 @@ function identity(result: CallToolResult) {
 }
 
 describe('A2A task lifecycle through the built CLI', () => {
+  test('observes the wrapper failing an unanswered approval after expiry', async () => {
+    const wrapper = await startWrapper({ interactionTimeoutMs: 1_500 });
+    try {
+      const bridge = await startStdioBridge(wrapper.url);
+      try {
+        const waiting = identity(await bridge.client.callTool({
+          name: SKILL, arguments: { message: 'approve expires' },
+        }));
+        expect(waiting.taskState).toBe('input-required');
+        await expect.poll(
+          () => bridge.client.callTool({ name: 'task_result', arguments: { taskId: waiting.taskId } }),
+          { timeout: 5_000 },
+        ).toMatchObject({ isError: true, structuredContent: { error: { code: 'A2A_TASK_FAILED' } } });
+      } finally {
+        await bridge.stop();
+      }
+    } finally {
+      await wrapper.stop();
+    }
+  });
+
   test.each(['artifact', 'structured', 'compact', 'raw'])(
     'uses the remote session ID in %s mode',
     async (mode) => {

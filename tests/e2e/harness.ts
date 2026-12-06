@@ -55,7 +55,7 @@ function observeProcess(child: ChildProcess) {
 }
 
 export async function startWrapper(
-  options: { mode?: 'auto' | 'ask' | 'allow-all'; port?: number } = {},
+  options: { mode?: 'auto' | 'ask' | 'allow-all'; port?: number; interactionTimeoutMs?: number } = {},
 ) {
   const child = fork(WRAPPER, [JSON.stringify({ mode: 'ask', ...options })], {
     execArgv: [],

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ElicitRequestFormParams, RequestId } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { BridgeEngine } from '../core/engine.js';
 
 type ToolResult = Awaited<ReturnType<BridgeEngine['callTool']>>;
@@ -28,8 +29,10 @@ export async function elicitTaskInput(
   result: ToolResult,
   requestId: RequestId,
   signal?: AbortSignal,
+  onProgress?: (message: string) => void,
 ): Promise<ToolResult> {
-  if (result.isError || signal?.aborted || !server.server.getClientCapabilities()?.elicitation?.form) {
+  const capability = server.server.getClientCapabilities()?.elicitation;
+  if (result.isError || signal?.aborted || !capability || (!capability.form && capability.url)) {
     return result;
   }
   const parsed = waitingResult.safeParse(result.structuredContent);
@@ -77,11 +80,22 @@ export async function elicitTaskInput(
   if (active.has(taskId)) return result;
   active.add(taskId);
   try {
-    const answer = await server.server.elicitInput(params, {
+    const requestOptions = {
       relatedRequestId: requestId,
       signal,
       timeout,
-    }).catch(() => undefined);
+    };
+    const response = capability.form
+      ? server.server.elicitInput(params, requestOptions)
+      : server.server.request(
+          {
+            method: 'elicitation/create',
+            params: { message: params.message, requestedSchema: params.requestedSchema },
+          },
+          ElicitResultSchema,
+          requestOptions,
+        );
+    const answer = await response.catch(() => undefined);
     const value = answer?.content?.[field];
     if (answer?.action !== 'accept' || typeof value !== 'string' || !value.trim() || signal?.aborted) {
       return result;
@@ -91,7 +105,7 @@ export async function elicitTaskInput(
     const reply = isChoice
       ? { taskId, interactionId: waiting.interactionId, optionId: value }
       : { taskId, message: value };
-    return await engine.callTool('task_reply', reply, { signal });
+    return await engine.callTool('task_reply', reply, { signal, onProgress });
   } finally {
     active.delete(taskId);
   }

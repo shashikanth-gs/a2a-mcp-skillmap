@@ -87,7 +87,7 @@ export function registerBridgeTools(
         return runWithInboundTrace(trace, async () => {
           const result = await engine.callTool(decl.name, record, { signal: extra?.signal, onProgress });
           if (options.elicitation && extra?.requestId !== undefined) {
-            return elicitTaskInput(server, engine, result, extra.requestId, extra.signal);
+            return elicitTaskInput(server, engine, result, extra.requestId, extra.signal, onProgress);
           }
           return result;
         });

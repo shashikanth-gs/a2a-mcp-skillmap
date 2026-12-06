@@ -9,6 +9,7 @@ import type {
 import {
   normalizeRemoteResult,
   normalizeRemoteTask,
+  isDeliveryReceipt,
   TRACE_EXTENSION_URI,
 } from './task-response.js';
 
@@ -56,6 +57,7 @@ export async function dispatchStreaming(
   let events = client.sendMessageStream(request, options);
   let task: Task | undefined;
   let handle: A2ADispatchTaskHandle | undefined;
+  let resumeId = params.reply ? params.a2aTaskId : undefined;
   let previousText: string | undefined;
   const maxReconnects = 2;
 
@@ -63,14 +65,30 @@ export async function dispatchStreaming(
     try {
       for await (const { payload } of events) {
         if (!payload) continue;
-        if (payload.$case === 'message') return normalizeRemoteResult(payload.value);
+        if (payload.$case === 'message') {
+          if (params.reply && resumeId && isDeliveryReceipt(payload.value)) {
+            return normalizeRemoteTask(await client.getTask({ id: resumeId, tenant: '' }, options));
+          }
+          return normalizeRemoteResult(payload.value);
+        }
         task = applyUpdate(task, payload);
         if (!task?.id) continue;
+        if (resumeId && task.id !== resumeId) throw new Error('A2A stream changed task ID');
+        resumeId = task.id;
         const current = normalizeRemoteTask(task);
+        if (params.reply && current.kind === 'task-handle' && current.state === 'input-required') {
+          const oldInteractionId = params.replyInteractionId ??
+            ('interactionId' in params.reply ? params.reply.interactionId : undefined);
+          const original = oldInteractionId
+            ? current.waiting?.interactionId === oldInteractionId
+            : !handle && payload.$case === 'task';
+          // The initial snapshot can still describe the input we just answered.
+          if (original) continue;
+        }
         if (current.kind !== 'task-handle' || current.state) {
-          // After reconnecting, get the authoritative result when possible. A
-          // resumed server may omit parts of an already emitted artifact.
-          if (attempt > 0 && current.kind === 'final') {
+          // A continuation or resumed stream can end without replaying the
+          // final artifacts. Read the authoritative task in that case.
+          if (current.kind === 'final' && (params.reply || attempt > 0 || task.artifacts.length === 0)) {
             try {
               const latest = normalizeRemoteTask(
                 await client.getTask({ id: task.id, tenant: '' }, options),
@@ -84,7 +102,7 @@ export async function dispatchStreaming(
         }
 
         if (!handle || current.statusMessage !== handle.statusMessage)
-          params.onAcknowledged?.(current);
+          params.onAcknowledged?.({ ...current, streaming: true });
         handle = current;
         if (handle.statusMessage && handle.statusMessage !== previousText) {
           previousText = handle.statusMessage;
@@ -92,10 +110,10 @@ export async function dispatchStreaming(
         }
       }
     } catch (error) {
-      if (!handle || params.signal?.aborted) throw error;
+      if (!resumeId || params.signal?.aborted) throw error;
     }
 
-    if (!handle) {
+    if (!resumeId) {
       return {
         kind: 'error',
         code: 'A2A_EMPTY_RESPONSE',
@@ -105,14 +123,15 @@ export async function dispatchStreaming(
     if (attempt === maxReconnects) {
       try {
         return normalizeRemoteTask(
-          await client.getTask({ id: handle.a2aTaskId, tenant: '' }, options),
+          await client.getTask({ id: resumeId, tenant: '' }, options),
         );
-      } catch {
+      } catch (error) {
         params.signal?.throwIfAborted();
+        if (!handle) throw error;
         return handle;
       }
     }
     await delay(100 * (attempt + 1), undefined, options);
-    events = client.resubscribeTask({ id: handle.a2aTaskId, tenant: '' }, options);
+    events = client.resubscribeTask({ id: resumeId, tenant: '' }, options);
   }
 }
