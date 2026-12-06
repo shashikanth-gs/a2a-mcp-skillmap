@@ -172,7 +172,7 @@ function capturingClient() {
 const dispatchArgs = { agentUrl: 'https://b.example', skillId: 's', args: {}, correlationId: 'c' };
 
 describe('DefaultA2ADispatcher trace forwarding', () => {
-  it('forwards the inbound context as message metadata and outbound context', async () => {
+  it('forwards the inbound context as the outbound W3C context and keeps it out of message metadata', async () => {
     const { client, sent, outbound } = capturingClient();
     const d = new DefaultA2ADispatcher({
       clientFactory: () => client,
@@ -185,8 +185,6 @@ describe('DefaultA2ADispatcher trace forwarding', () => {
       d.dispatch(dispatchArgs),
     );
     expect(sent[0]!.message.metadata).toEqual({
-      traceparent: TP,
-      tracestate: 'v=1',
       parent_agent_id: 'orchestrator',
       propagated_metadata: { tenant: 'acme', token: '[redacted]' },
     });
@@ -330,7 +328,7 @@ describe('startClientSpan', () => {
     const d = new DefaultA2ADispatcher({ clientFactory: () => client });
     await runWithInboundTrace({ traceparent: TP }, () => d.dispatch(dispatchArgs));
     const expected = `00-${TRACE}-${'c'.repeat(16)}-01`;
-    expect(sent[0]!.message.metadata.traceparent).toBe(expected);
+    expect(sent[0]!.message.metadata).toBeUndefined();
     expect(outbound[0]).toBe(expected);
     expect(f.ended()).toBe(1);
   });

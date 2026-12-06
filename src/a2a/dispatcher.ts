@@ -103,9 +103,10 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
     });
     const carrier = forward ? span.carrier : undefined;
     const propagated = sanitizePropagatedMetadata(this.propagation.propagatedMetadata);
+    // Trace context travels in the W3C `traceparent` / `tracestate` HTTP
+    // headers (set by the agent fetch). The entries below are optional A2A
+    // `Message.metadata`, sent only when the operator configured them.
     const metadata = {
-      ...(carrier ? { traceparent: carrier.traceparent } : {}),
-      ...(carrier?.tracestate ? { tracestate: carrier.tracestate } : {}),
       ...(this.propagation.parentAgentId
         ? { parent_agent_id: this.propagation.parentAgentId }
         : {}),

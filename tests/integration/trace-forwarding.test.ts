@@ -131,7 +131,7 @@ async function callEcho(client: Client, meta?: Record<string, unknown>) {
 }
 
 describe('trace-context forwarding, end to end', () => {
-  it('_meta.traceparent (Copilot) reaches the sub-agent as header and message metadata', async () => {
+  it('_meta.traceparent (Copilot) reaches the sub-agent in the W3C headers', async () => {
     const { sub, adapter } = await setup({
       parentAgentId: 'orchestrator',
       propagatedMetadata: { tenant: 'acme' },
@@ -144,8 +144,6 @@ describe('trace-context forwarding, end to end', () => {
     expect(req.headers['traceparent']).toBe(TP);
     expect(req.headers['tracestate']).toBe('vendor=1');
     expect(req.body.params.message.metadata).toEqual({
-      traceparent: TP,
-      tracestate: 'vendor=1',
       parent_agent_id: 'orchestrator',
       propagated_metadata: { tenant: 'acme' },
     });
@@ -157,7 +155,7 @@ describe('trace-context forwarding, end to end', () => {
     await callEcho(client);
     const req = sub.seen.at(-1)!;
     expect(req.headers['traceparent']).toBe(TP);
-    expect(req.body.params.message.metadata.traceparent).toBe(TP);
+    expect(req.body.params.message.metadata).toBeUndefined();
   });
 
   it('a call with no trace context sends none (previous behaviour)', async () => {
