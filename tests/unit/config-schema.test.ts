@@ -58,6 +58,17 @@ describe('BridgeConfigSchema', () => {
     expect(result).toEqual(FULL_INPUT);
   });
 
+  it('validates optional, unique agent aliases', () => {
+    const first = { url: 'https://one.example.com', name: 'Coding_agent-1' };
+    const second = { url: 'https://two.example.com' };
+    const config = validateConfig({ agents: [first, second] });
+    expect(config.agents.map((agent) => agent.name)).toEqual(['Coding_agent-1', undefined]);
+    expect(() => validateConfig({
+      agents: [first, { ...second, name: first.name }],
+    })).toThrow('Agent name must be unique');
+    expect(() => validateConfig({ agents: [{ ...first, name: 'bad alias' }] })).toThrow();
+  });
+
   it('rejects an empty agents array', () => {
     expect(() => BridgeConfigSchema.parse({ agents: [] })).toThrow();
   });

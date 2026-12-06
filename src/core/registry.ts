@@ -13,6 +13,7 @@ import type {
 } from '../types/index.js';
 import { AgentResolver } from '../a2a/agent-resolver.js';
 import { MemoryRegistryStore } from '../storage/memory-registry-store.js';
+import { createLogger, type Logger } from './logger.js';
 
 // ---------------------------------------------------------------------------
 // Retry configuration
@@ -40,6 +41,8 @@ export interface AgentRegistryOptions {
   resolver?: AgentResolver;
   store?: RegistryStore;
   retry?: RetryConfig;
+  requireAll?: boolean;
+  logger?: Pick<Logger, 'warn'>;
   /** Inject a scheduler for deterministic tests. */
   scheduler?: {
     sleep(ms: number): Promise<void>;
@@ -82,6 +85,8 @@ export class AgentRegistry {
   private readonly retry: Required<RetryConfig>;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly authProviders: Map<string, AgentAuthProvider>;
+  private readonly requireAll: boolean;
+  private readonly logger: Pick<Logger, 'warn'>;
 
   constructor(options: AgentRegistryOptions = {}) {
     this.resolver = options.resolver ?? new AgentResolver();
@@ -91,6 +96,8 @@ export class AgentRegistry {
       options.scheduler?.sleep ??
       ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     this.authProviders = options.authProviders ?? new Map();
+    this.requireAll = options.requireAll ?? false;
+    this.logger = options.logger ?? createLogger({ destination: process.stderr });
   }
 
   /** Register an agent URL for later resolution. */
@@ -98,28 +105,55 @@ export class AgentRegistry {
     this.configs.set(config.url, config);
   }
 
-  /** Resolve all registered agents; return only successfully resolved ones. */
+  /** Resolve agents independently, preserving configured order. */
   async resolveAll(): Promise<ResolvedAgent[]> {
-    const urls = Array.from(this.configs.keys());
-    const results: ResolvedAgent[] = [];
-    for (const url of urls) {
-      const resolved = await this.resolveWithRetry(url);
-      this.store.put(url, resolved);
-      results.push(resolved);
+    const configs = Array.from(this.configs.values());
+    const outcomes = await Promise.allSettled(
+      configs.map((config) => this.resolveWithRetry(config)),
+    );
+    const agents: ResolvedAgent[] = [];
+    const errors: AgentRegistryError[] = [];
+
+    outcomes.forEach((outcome, index) => {
+      if (outcome.status === 'fulfilled') {
+        agents.push(outcome.value);
+        return;
+      }
+      const config = configs[index];
+      const error = outcome.reason as AgentRegistryError;
+      errors.push(error);
+      this.logger.warn(
+        { agentUrl: config.url, agentName: config.name },
+        error.message,
+      );
+    });
+
+    const firstError = errors[0];
+    if (firstError && (agents.length === 0 || this.requireAll)) {
+      const reason = agents.length === 0 ? 'No configured agents resolved' : 'Some configured agents did not resolve';
+      throw new AgentRegistryError(
+        `${reason}: ${errors.map((error) => error.message).join('; ')}`,
+        'AGENT_FETCH_FAILED',
+        firstError.agentUrl,
+        firstError,
+      );
     }
-    return results;
+
+    for (const agent of agents) this.store.put(agent.url, agent);
+    return agents;
   }
 
   /** Atomically refresh one agent; on failure, retain prior cached entry. */
   async refreshAgent(agentUrl: string): Promise<ResolvedAgent> {
-    if (!this.configs.has(agentUrl)) {
+    const config = this.configs.get(agentUrl);
+    if (!config) {
       throw new AgentRegistryError(
         `Agent ${agentUrl} is not registered`,
         'AGENT_UNKNOWN',
         agentUrl,
       );
     }
-    const refreshed = await this.resolveWithRetry(agentUrl);
+    const refreshed = await this.resolveWithRetry(config);
     this.store.put(agentUrl, refreshed);
     return refreshed;
   }
@@ -136,12 +170,14 @@ export class AgentRegistry {
   // Internals
   // -------------------------------------------------------------------------
 
-  private async resolveWithRetry(agentUrl: string): Promise<ResolvedAgent> {
+  private async resolveWithRetry(config: AgentConfig): Promise<ResolvedAgent> {
+    const { url: agentUrl, name } = config;
     const auth = this.authProviders.get(agentUrl);
     let lastErr: unknown;
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt++) {
       try {
-        return await this.resolver.resolve(agentUrl, auth);
+        const agent = await this.resolver.resolve(agentUrl, auth);
+        return name === undefined ? agent : { ...agent, toolPrefix: name };
       } catch (err) {
         lastErr = err;
         if (attempt === this.retry.maxAttempts) break;
@@ -153,7 +189,7 @@ export class AgentRegistry {
       }
     }
     throw new AgentRegistryError(
-      `Agent card fetch failed after ${this.retry.maxAttempts} attempts for ${agentUrl}`,
+      `Agent card fetch failed after ${this.retry.maxAttempts} attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
       'AGENT_FETCH_FAILED',
       agentUrl,
       lastErr,
