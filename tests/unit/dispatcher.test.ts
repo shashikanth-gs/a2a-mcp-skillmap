@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { DefaultA2ADispatcher } from '../../src/a2a/dispatcher.js';
 import type { A2AClient } from '@a2a-js/sdk/client';
 
@@ -195,12 +195,13 @@ describe('DefaultA2ADispatcher', () => {
     function captureDispatcher() {
       let capturedParts: unknown[] = [];
       const d = new DefaultA2ADispatcher({
-        clientFactory: () => ({
-          sendMessage: async (req: { message: { parts: unknown[] } }) => {
-            capturedParts = req.message.parts;
-            return { result: { kind: 'message', messageId: 'm', role: 'agent', parts: [] } };
-          },
-        } as unknown as A2AClient),
+        clientFactory: () =>
+          ({
+            sendMessage: async (req: { message: { parts: unknown[] } }) => {
+              capturedParts = req.message.parts;
+              return { result: { kind: 'message', messageId: 'm', role: 'agent', parts: [] } };
+            },
+          }) as unknown as A2AClient,
       });
       return { d, getParts: () => capturedParts };
     }
@@ -243,7 +244,10 @@ describe('DefaultA2ADispatcher', () => {
         correlationId: 'c',
         fallback: false,
       });
-      const parts = getParts() as Array<{ kind: string; data?: { skillId: string; args: unknown } }>;
+      const parts = getParts() as Array<{
+        kind: string;
+        data?: { skillId: string; args: unknown };
+      }>;
       expect(parts).toHaveLength(1);
       expect(parts[0].kind).toBe('data');
       expect(parts[0].data?.skillId).toBe('log-analysis');
@@ -260,6 +264,79 @@ describe('DefaultA2ADispatcher', () => {
       });
       const parts = getParts() as Array<{ kind: string }>;
       expect(parts[0].kind).toBe('data');
+    });
+  });
+});
+
+describe('A2A task operations', () => {
+  const params = { agentUrl: 'https://worker.example', a2aTaskId: 'remote', correlationId: 'test' };
+  const task = {
+    kind: 'task' as const,
+    id: 'remote',
+    contextId: 'session',
+    status: { state: 'working' },
+  };
+
+  it('reads a parked authentication request from the task RPC result', async () => {
+    const message = {
+      kind: 'message',
+      role: 'agent',
+      parts: [{ kind: 'text', text: 'Sign in to the agent' }],
+    };
+    const client = {
+      getTask: async () => ({ result: { ...task, status: { state: 'auth-required', message } } }),
+    } as unknown as A2AClient;
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
+    await expect(dispatcher.getTask(params)).resolves.toMatchObject({
+      state: 'auth-required',
+      waiting: { message: 'Sign in to the agent', parts: message.parts },
+    });
+  });
+
+  it('distinguishes task lookup failures from remote task results', async () => {
+    const client = {
+      getTask: async () => ({ error: { message: 'not available yet' } }),
+    } as unknown as A2AClient;
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
+    await expect(dispatcher.getTask(params)).resolves.toMatchObject({
+      kind: 'error',
+      code: 'A2A_GET_TASK_FAILED',
+    });
+  });
+
+  it('reports remote completion if cancellation loses the race', async () => {
+    const client = {
+      cancelTask: async () => ({ error: { message: 'already terminal' } }),
+      getTask: async () => ({ result: { ...task, status: { state: 'completed' } } }),
+    } as unknown as A2AClient;
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
+    await expect(dispatcher.cancelTask(params)).resolves.toMatchObject({
+      kind: 'final',
+      a2aTaskId: 'remote',
+    });
+  });
+
+  it('sends structured decisions as an A2A data part', async () => {
+    const reply = { interactionId: 'choice', optionId: 'no' };
+    const sendMessage = vi.fn(async () => ({
+      result: { ...task, status: { state: 'completed' } },
+    }));
+    const dispatcher = new DefaultA2ADispatcher({
+      clientFactory: () => ({ sendMessage }) as unknown as A2AClient,
+    });
+    await dispatcher.dispatch({
+      ...params,
+      skillId: 'job',
+      args: {},
+      contextId: task.contextId,
+      reply,
+    });
+    expect(sendMessage).toHaveBeenCalledWith({
+      message: expect.objectContaining({
+        parts: [{ kind: 'data', data: reply }],
+        contextId: 'session',
+        taskId: 'remote',
+      }),
     });
   });
 });

@@ -4,13 +4,10 @@
  * variations.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 const CARD = {
@@ -32,13 +29,9 @@ const CARD = {
   ],
 };
 
-function baseConfig(
-  overrides: Partial<BridgeConfig> = {},
-): BridgeConfig {
+function baseConfig(overrides: Partial<BridgeConfig> = {}): BridgeConfig {
   return {
-    agents: [
-      { url: 'https://agent-a.example.com', auth: { mode: 'none' } },
-    ],
+    agents: [{ url: 'https://agent-a.example.com', auth: { mode: 'none' } }],
     transport: 'stdio',
     responseMode: 'structured',
     syncBudgetMs: 5000,
@@ -72,10 +65,7 @@ class ThrowingStub implements A2ADispatcher {
   }
 }
 
-async function makeBridge(
-  dispatcher: A2ADispatcher,
-  overrides: Partial<BridgeConfig> = {},
-) {
+async function makeBridge(dispatcher: A2ADispatcher, overrides: Partial<BridgeConfig> = {}) {
   const bridge = createBridge(baseConfig(overrides), {
     dispatcher,
     agentResolver: new AgentResolver({ fetcher: async () => CARD }),
@@ -88,12 +78,16 @@ describe('BridgeEngine — task.result state branches', () => {
   it('returns the stored result when state=completed', async () => {
     const bridge = await makeBridge(new LongPathStub());
     const start = await bridge.engine.callTool('agent-a__job', {});
-    const id = (start.structuredContent as Record<string, unknown>)[
-      'taskId'
-    ] as string;
+    const id = (start.structuredContent as Record<string, unknown>)['taskId'] as string;
 
     // Transition the task to completed via the TaskManager directly.
-    const mgr = (bridge.engine as unknown as { taskManager: { updateTaskState: (id: string, p: { newState: string; result: unknown }) => void } }).taskManager;
+    const mgr = (
+      bridge.engine as unknown as {
+        taskManager: {
+          updateTaskState: (id: string, p: { newState: string; result: unknown }) => void;
+        };
+      }
+    ).taskManager;
     mgr.updateTaskState(id, {
       newState: 'completed',
       result: {
@@ -112,19 +106,19 @@ describe('BridgeEngine — task.result state branches', () => {
       taskId: id,
     });
     expect(result.isError).toBeUndefined();
-    expect(
-      (result.structuredContent as Record<string, unknown>)['status'],
-    ).toBe('success');
+    expect((result.structuredContent as Record<string, unknown>)['status']).toBe('success');
   });
 
   it('returns TASK_FAILED when state=failed without error', async () => {
     const bridge = await makeBridge(new LongPathStub());
     const start = await bridge.engine.callTool('agent-a__job', {});
-    const id = (start.structuredContent as Record<string, unknown>)[
-      'taskId'
-    ] as string;
+    const id = (start.structuredContent as Record<string, unknown>)['taskId'] as string;
 
-    const mgr = (bridge.engine as unknown as { taskManager: { updateTaskState: (id: string, p: { newState: string }) => void } }).taskManager;
+    const mgr = (
+      bridge.engine as unknown as {
+        taskManager: { updateTaskState: (id: string, p: { newState: string }) => void };
+      }
+    ).taskManager;
     mgr.updateTaskState(id, { newState: 'failed' });
 
     const result = await bridge.engine.callTool('task_result', {
@@ -132,18 +126,14 @@ describe('BridgeEngine — task.result state branches', () => {
     });
     expect(result.isError).toBe(true);
     expect(
-      (result.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (result.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('TASK_FAILED');
   });
 
   it('returns TASK_CANCELLED when state=cancelled', async () => {
     const bridge = await makeBridge(new LongPathStub());
     const start = await bridge.engine.callTool('agent-a__job', {});
-    const id = (start.structuredContent as Record<string, unknown>)[
-      'taskId'
-    ] as string;
+    const id = (start.structuredContent as Record<string, unknown>)['taskId'] as string;
     await bridge.engine.callTool('task_cancel', { taskId: id });
 
     const result = await bridge.engine.callTool('task_result', {
@@ -151,9 +141,7 @@ describe('BridgeEngine — task.result state branches', () => {
     });
     expect(result.isError).toBe(true);
     expect(
-      (result.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (result.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('TASK_CANCELLED');
   });
 });
@@ -164,9 +152,7 @@ describe('BridgeEngine — invocation error paths', () => {
     const res = await bridge.engine.callTool('agent-a__job', {});
     expect(res.isError).toBe(true);
     expect(
-      (res.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (res.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('AGENT_BOOM');
   });
 
@@ -175,9 +161,7 @@ describe('BridgeEngine — invocation error paths', () => {
     const res = await bridge.engine.callTool('agent-a__job', {});
     expect(res.isError).toBe(true);
     expect(
-      (res.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (res.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('A2A_PROTOCOL_ERROR');
   });
 });
@@ -188,9 +172,7 @@ describe('BridgeEngine — task.cancel on unknown / terminal', () => {
     const res = await bridge.engine.callTool('task_cancel', { taskId: '' });
     expect(res.isError).toBe(true);
     expect(
-      (res.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (res.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('VALIDATION_FAILED');
   });
 });
@@ -226,8 +208,211 @@ describe('BridgeEngine — response mode variations', () => {
       { responseMode: 'raw' },
     );
     const res = await bridge.engine.callTool('agent-a__job', {});
-    expect((res.content[0] as { text: string }).text).toBe(
-      JSON.stringify({ v: 1 }),
+    expect((res.content[0] as { text: string }).text).toBe(JSON.stringify({ v: 1 }));
+  });
+});
+
+describe('BridgeEngine async remote lifecycle', () => {
+  function deferredResponse() {
+    let resolve!: (value: A2ADispatchResponse) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<A2ADispatchResponse>((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const tool = 'agent-a__job';
+  const task = { kind: 'task-handle', a2aTaskId: 'remote', contextId: 'remote-context' } as const;
+  const final = {
+    kind: 'final',
+    a2aTaskId: 'remote',
+    contextId: 'remote-context',
+    artifacts: [],
+  } as const;
+  const completed: A2ADispatchResponse = { ...final, artifacts: [] };
+  const cancelled = {
+    kind: 'error',
+    code: 'A2A_TASK_CANCELLED',
+    message: 'cancelled by agent',
+    a2aTaskId: task.a2aTaskId,
+  } as const;
+
+  function tracked(
+    output: Awaited<ReturnType<Awaited<ReturnType<typeof makeBridge>>['engine']['callTool']>>,
+  ) {
+    expect(output.isError).toBeUndefined();
+    return output.structuredContent as { taskId: string; taskState: string };
+  }
+
+  it.each(['final', 'handle', 'error'] as const)('settles a deferred %s response', async (mode) => {
+    const dispatch = deferredResponse();
+    const getTask = vi.fn(async () => completed);
+    const { engine } = await makeBridge(
+      { dispatch: () => dispatch.promise, getTask },
+      { syncBudgetMs: 1 },
+    );
+    const initial = tracked(await engine.callTool(tool, {}));
+    expect(initial.taskState).toBe('running');
+
+    if (mode === 'final') dispatch.resolve(completed);
+    if (mode === 'handle') dispatch.resolve(task);
+    if (mode === 'error') dispatch.reject(new Error('late transport failure'));
+
+    const request = { taskId: initial.taskId };
+    const result = await engine.callTool('task_result', request);
+
+    if (mode === 'error') {
+      expect(result.structuredContent).toMatchObject({ error: { code: 'A2A_PROTOCOL_ERROR' } });
+    } else {
+      expect(result.structuredContent).toMatchObject({
+        taskState: 'completed',
+        sessionId: 'remote-context',
+        ...request,
+      });
+    }
+    if (mode === 'handle')
+      expect(getTask).toHaveBeenCalledWith(expect.objectContaining({ a2aTaskId: 'remote' }));
+  });
+
+  it('queues cancellation before a streamed task is acknowledged and ignores its later outcome', async () => {
+    const dispatch = deferredResponse();
+    let acknowledge: Parameters<A2ADispatcher['dispatch']>[0]['onAcknowledged'];
+    const cancelTask = vi.fn(async () => cancelled);
+    const { engine } = await makeBridge(
+      {
+        dispatch: ({ onAcknowledged }) => {
+          acknowledge = onAcknowledged;
+          return dispatch.promise;
+        },
+        cancelTask,
+      },
+      { syncBudgetMs: 1 },
+    );
+    const started = tracked(await engine.callTool(tool, {}));
+    const args = { taskId: started.taskId };
+    const waiting = await engine.callTool('task_cancel', args);
+    expect(waiting.structuredContent).toMatchObject({ taskState: 'running' });
+    expect(cancelTask).not.toHaveBeenCalled();
+
+    acknowledge?.(task);
+    await expect
+      .poll(() => engine.callTool('task_status', args))
+      .toMatchObject({ structuredContent: { taskState: 'cancelled' } });
+    expect(cancelTask).toHaveBeenCalledOnce();
+
+    dispatch.resolve(completed);
+    await expect
+      .poll(() => engine.callTool('task_result', args))
+      .toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'A2A_TASK_CANCELLED' } },
+      });
+  });
+
+  it('cancels a client-aborted call immediately after acknowledgement and only once', async () => {
+    const dispatch = deferredResponse();
+    let acknowledge: Parameters<A2ADispatcher['dispatch']>[0]['onAcknowledged'];
+    const cancelTask = vi.fn(async () => cancelled);
+    const { engine } = await makeBridge(
+      {
+        dispatch: ({ onAcknowledged }) => {
+          acknowledge = onAcknowledged;
+          return dispatch.promise;
+        },
+        cancelTask,
+      },
+      { syncBudgetMs: 0 },
+    );
+    const controller = new AbortController();
+    const result = engine.callTool(tool, {}, { signal: controller.signal });
+    await Promise.resolve();
+    controller.abort();
+    await expect(result).resolves.toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: 'TASK_CANCELLED' } },
+    });
+    acknowledge?.(task);
+    await expect
+      .poll(() => cancelTask)
+      .toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ a2aTaskId: 'remote' }));
+    dispatch.resolve(task);
+    await dispatch.promise;
+    expect(cancelTask).toHaveBeenCalledOnce();
+  });
+
+  it('deduplicates concurrent cancellations and preserves completion when the task already settled', async () => {
+    const cancelling = deferredResponse();
+    const cancelTask = vi.fn(() => cancelling.promise);
+    const { engine } = await makeBridge(
+      { dispatch: async () => task, cancelTask },
+      { syncBudgetMs: 0 },
+    );
+    const { taskId } = tracked(await engine.callTool(tool, {}));
+    const first = engine.callTool('task_cancel', { taskId });
+    const second = engine.callTool('task_cancel', { taskId });
+    cancelling.resolve(completed);
+    for (const response of await Promise.all([first, second])) {
+      expect(response.structuredContent).toMatchObject({ taskId, taskState: 'completed' });
+    }
+    expect(cancelTask).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes input, authentication and invalid replies', async () => {
+    const interaction = { interactionId: 'choice', options: [{ id: 'no' }], kind: 'permission' };
+    const dispatch = vi
+      .fn<A2ADispatcher['dispatch']>()
+      .mockResolvedValueOnce({ ...task, state: 'auth-required', waiting: { kind: 'auth' } })
+      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: interaction })
+      .mockResolvedValueOnce(completed);
+    const { engine } = await makeBridge({ dispatch }, { syncBudgetMs: 0 });
+
+    const auth = tracked(await engine.callTool(tool, {}));
+    expect(auth.taskState).toBe('auth-required');
+    const wrong = await engine.callTool('task_reply', { taskId: auth.taskId, message: 'secret' });
+    expect(wrong.structuredContent).toMatchObject({ error: { code: 'TASK_AUTH_REQUIRED' } });
+    expect(dispatch).toHaveBeenCalledOnce();
+
+    const input = tracked(await engine.callTool(tool, {}));
+    const invalid = await engine.callTool('task_reply', {
+      taskId: input.taskId,
+      interactionId: 'stale',
+      optionId: 'no',
+    });
+    expect(invalid.structuredContent).toMatchObject({ error: { code: 'TASK_INVALID_OPTION' } });
+    const reply = await engine.callTool('task_reply', {
+      taskId: input.taskId,
+      interactionId: 'choice',
+      optionId: 'no',
+    });
+    expect(reply.structuredContent).toMatchObject({ taskId: input.taskId, taskState: 'completed' });
+    expect(dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        contextId: 'remote-context',
+        a2aTaskId: 'remote',
+        reply: { interactionId: 'choice', optionId: 'no' },
+      }),
+    );
+  });
+
+  it('keeps active tasks through transient poll errors', async () => {
+    const getTask = vi
+      .fn<NonNullable<A2ADispatcher['getTask']>>()
+      .mockResolvedValueOnce({
+        kind: 'error',
+        code: 'A2A_GET_TASK_FAILED',
+        message: 'short interruption',
+      })
+      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } });
+    const { engine } = await makeBridge(
+      { dispatch: async () => task, getTask },
+      { syncBudgetMs: 0 },
+    );
+    const { taskId } = tracked(await engine.callTool(tool, {}));
+    expect(tracked(await engine.callTool('task_status', { taskId })).taskState).toBe('running');
+    expect(tracked(await engine.callTool('task_result', { taskId })).taskState).toBe(
+      'input-required',
     );
   });
 });

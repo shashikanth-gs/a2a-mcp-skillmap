@@ -2,8 +2,8 @@
  * TaskManager — tracks long-running A2A tasks, enforces the `BridgeTask` state
  * machine, and handles eviction of expired terminal tasks.
  *
- * State machine: `running → completed | failed | cancelled`. All other
- * transitions are rejected with `TaskManagerError` and preserve prior state.
+ * Running and waiting tasks can transition to terminal states. Invalid
+ * transitions raise TaskManagerError and preserve the prior state.
  *
  * @module core/task-manager
  */
@@ -108,11 +108,12 @@ export class TaskManager {
     if (active.length >= this.maxTasks) {
       const oldestTerminal = active
         .filter((task) => isTerminalTaskState(task.state))
-        .sort((a, b) => a.updatedAt - b.updatedAt)[0];
-      if (!oldestTerminal) {
+        .sort((a, b) => a.updatedAt - b.updatedAt)
+        .slice(0, active.length - this.maxTasks + 1);
+      if (active.length - oldestTerminal.length >= this.maxTasks) {
         throw new TaskManagerError('Too many active tasks', 'TASK_CAPACITY_EXCEEDED', a2aTaskId);
       }
-      this.evict(oldestTerminal);
+      for (const task of oldestTerminal) this.evict(task);
     }
     const now = this.clock.now();
     const task: BridgeTask = {

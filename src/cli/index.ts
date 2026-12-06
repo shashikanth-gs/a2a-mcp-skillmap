@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { Command, Option } from 'commander';
 import { loadConfig, ConfigLoadError } from '../config/loader.js';
 import type { RawConfig } from '../config/loader.js';
+import { createLogger } from '../core/logger.js';
 import { createBridge } from '../core/create-bridge.js';
 import { DefaultA2ADispatcher } from '../a2a/dispatcher.js';
 import { createStdioAdapter } from '../mcp/stdio-server.js';
@@ -138,6 +139,7 @@ export async function runCli(
   const dispatcher =
     overrides.bridgeOptions?.dispatcher ??
     new DefaultA2ADispatcher({
+      logger: createLogger({ level: config.logging.level }),
       propagation: {
         forwardTraceContext: config.propagation.forwardTraceContext,
         ...(config.propagation.parentAgentId !== undefined
