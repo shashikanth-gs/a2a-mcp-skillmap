@@ -63,7 +63,7 @@ const provider = {
 const handle = await createProviderServer(
   {
     agentCard: card,
-    server: { port: 0, hostname: '127.0.0.1', advertiseHost: '127.0.0.1' },
+    server: { port: options.port ?? 0, hostname: '127.0.0.1', advertiseHost: '127.0.0.1' },
   },
   provider,
   { registry: { interactionPolicy: { mode: options.mode } } },

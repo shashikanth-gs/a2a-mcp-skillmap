@@ -89,6 +89,8 @@ Then start the bridge against that file:
 npx a2a-mcp-skillmap --config ./bridge.json
 ```
 
+The bridge retries unavailable agents in the background after a successful startup. Set `cardRefreshMs` or `--card-refresh-ms` to periodically check available agents. The default `0` disables periodic checks for available agents. Failed checks preserve the last valid card. Stdio clients receive `notifications/tools/list_changed` when the available tools change.
+
 The bridge supports A2A 1.0 and 0.3 over JSON-RPC and REST. It requests a 1.0 card by default and accepts a 0.3 card. Set `protocolVersion` to `"0.3"` or `"1.0"` to pin an agent's version. The default transport preference is JSON-RPC then REST. Set `transport: "rest"` in an agent entry to prefer REST.
 
 The bridge sends configured credentials and custom `headers` only to the origin of each `agents[].url`. `allowedHosts` permits other endpoints by exact hostname and optional port, with no bridge credentials. `blockPrivateNetworks: true` requires public addresses. `cardTimeoutMs` defaults to 10000 and `requestTimeoutMs` to 60000. Use `${ENV}` or `${ENV:-default}` in config string values to supply credentials and other settings from the environment.

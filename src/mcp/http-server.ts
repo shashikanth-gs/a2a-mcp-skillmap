@@ -72,7 +72,7 @@ export function createHttpAdapter(
   const allowedOrigins = new Set(options.allowedOrigins);
   const info = options.info ?? defaultServerInfo;
   const server = new McpServer(info);
-  registerBridgeTools(server, engine);
+  registerBridgeTools(server, engine, { watchChanges: false });
   const sessions = new Map<string, HttpSession>();
   let listener: import('node:http').Server | undefined;
   let sessionSweep: NodeJS.Timeout | undefined;
@@ -133,7 +133,10 @@ export function createHttpAdapter(
 
   function createSession(id?: string): HttpSession {
     const sessionServer = new McpServer(info);
-    registerBridgeTools(sessionServer, engine, { elicitation: Boolean(id) });
+    registerBridgeTools(sessionServer, engine, {
+      elicitation: Boolean(id),
+      watchChanges: Boolean(id),
+    });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: id ? () => id : undefined,
       ...(id ? { onsessionclosed: () => { sessions.delete(id); } } : {}),

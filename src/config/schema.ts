@@ -76,6 +76,7 @@ export const BridgeConfigSchema = z.object({
     }),
 
   requireAllAgents: z.boolean().optional(),
+  cardRefreshMs: z.number().int().min(0).max(2_147_483_647).optional(),
 
   transport: z.enum(['stdio', 'http']).default('stdio'),
 

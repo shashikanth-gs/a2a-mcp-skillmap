@@ -94,8 +94,7 @@ export class AgentRegistry {
     this.store = options.store ?? new MemoryRegistryStore();
     this.retry = { ...DEFAULT_RETRY, ...(options.retry ?? {}) };
     this.sleep =
-      options.scheduler?.sleep ??
-      ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+      options.scheduler?.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     this.authProviders = options.authProviders ?? new Map();
     this.requireAll = options.requireAll ?? false;
     this.logger = options.logger ?? createLogger({ destination: process.stderr });
@@ -131,7 +130,10 @@ export class AgentRegistry {
 
     const firstError = errors[0];
     if (firstError && (agents.length === 0 || this.requireAll)) {
-      const reason = agents.length === 0 ? 'No configured agents resolved' : 'Some configured agents did not resolve';
+      const reason =
+        agents.length === 0
+          ? 'No configured agents resolved'
+          : 'Some configured agents did not resolve';
       throw new AgentRegistryError(
         `${reason}: ${errors.map((error) => error.message).join('; ')}`,
         'AGENT_FETCH_FAILED',
@@ -159,6 +161,54 @@ export class AgentRegistry {
     return refreshed;
   }
 
+  /** Refresh healthy agents on an interval and retry unavailable agents with backoff. */
+  startRefreshing(intervalMs: number, onRefresh: (agent: ResolvedAgent) => void): () => void {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const firstRetryMs = Math.min(60_000, Math.max(250, this.retry.initialDelayMs));
+    const schedule = (config: AgentConfig, waitMs: number, retryMs: number) => {
+      if (signal.aborted || waitMs === 0) return;
+      const timer = setTimeout(() => {
+        timers.delete(config.url);
+        void refresh(config, retryMs);
+      }, waitMs);
+      timer.unref();
+      timers.set(config.url, timer);
+    };
+    const refresh = async (config: AgentConfig, retryMs: number) => {
+      const previous = this.store.get(config.url);
+      let next: ResolvedAgent;
+      try {
+        next = await this.resolveAgent(config, signal);
+      } catch {
+        schedule(config, retryMs, Math.min(60_000, retryMs * this.retry.factor));
+        return;
+      }
+      if (signal.aborted) return;
+      if (next.rawCard !== previous?.rawCard || next.cardUrl !== previous?.cardUrl) {
+        this.store.put(config.url, next);
+        try {
+          onRefresh(next);
+        } catch {
+          this.logger.warn(
+            { agentOrigin: formatAgentOrigin(config.url) },
+            'Agent card refresh callback failed',
+          );
+        }
+      }
+      schedule(config, intervalMs, firstRetryMs);
+    };
+    for (const config of this.configs.values()) {
+      schedule(config, this.store.get(config.url) ? intervalMs : firstRetryMs, firstRetryMs);
+    }
+    return () => {
+      controller.abort();
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }
+
   getAgent(agentUrl: string): ResolvedAgent | undefined {
     return this.store.get(agentUrl);
   }
@@ -171,19 +221,22 @@ export class AgentRegistry {
   // Internals
   // -------------------------------------------------------------------------
 
+  private async resolveAgent(config: AgentConfig, signal?: AbortSignal): Promise<ResolvedAgent> {
+    const { url, name } = config;
+    const agent = await this.resolver.resolve(url, this.authProviders.get(url), config, signal);
+    return name === undefined ? agent : { ...agent, toolPrefix: name };
+  }
+
   private async resolveWithRetry(config: AgentConfig): Promise<ResolvedAgent> {
-    const { url: agentUrl, name } = config;
-    const auth = this.authProviders.get(agentUrl);
+    const agentUrl = config.url;
     let lastErr: unknown;
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt++) {
       try {
-        const agent = await this.resolver.resolve(agentUrl, auth, config);
-        return name === undefined ? agent : { ...agent, toolPrefix: name };
+        return await this.resolveAgent(config);
       } catch (err) {
         lastErr = err;
         if (attempt === this.retry.maxAttempts) break;
-        const base =
-          this.retry.initialDelayMs * this.retry.factor ** (attempt - 1);
+        const base = this.retry.initialDelayMs * this.retry.factor ** (attempt - 1);
         const jitter = base * this.retry.jitterRatio * (Math.random() * 2 - 1);
         const delay = Math.max(0, Math.round(base + jitter));
         await this.sleep(delay);

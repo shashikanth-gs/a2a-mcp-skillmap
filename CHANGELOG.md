@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
+- Retry unavailable agents in the background and optionally refresh available agent cards using ETags. Update MCP tools and notify connected clients when declarations change.
 - Use A2A streaming for agents that advertise it, preserving task state across the sync budget and reconnecting interrupted subscriptions. A2A status text is available for MCP progress notifications and is logged when a progress callback is absent.
 - Discover A2A v1.0 and v0.3 cards and use JSON-RPC or REST via the A2A SDK 1.x. An agent can explicitly select a protocol version or prefer a transport.
 - Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.

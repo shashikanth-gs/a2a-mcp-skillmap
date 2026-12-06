@@ -108,6 +108,7 @@ export function createBridge(config: BridgeConfig, options: CreateBridgeOptions)
     ...(options.projector !== undefined ? { projector: options.projector } : {}),
     responseMode: config.responseMode,
     syncBudgetMs: config.syncBudgetMs,
+    cardRefreshMs: config.cardRefreshMs,
     agentConfigs: config.agents,
     authProviders,
     fallbackTool: config.fallbackTool,

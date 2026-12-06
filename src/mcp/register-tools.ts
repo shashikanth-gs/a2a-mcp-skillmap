@@ -6,9 +6,10 @@
  */
 
 import { z, ZodObject } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ProgressNotification, RequestId } from '@modelcontextprotocol/sdk/types.js';
 import type { BridgeEngine } from '../core/engine.js';
+import type { ToolDeclaration } from '../types/index.js';
 import { extractTraceContext, runWithInboundTrace } from '../core/trace-context.js';
 import { elicitTaskInput } from './elicitation.js';
 
@@ -29,19 +30,40 @@ interface ToolExtra {
 export function registerBridgeTools(
   server: McpServer,
   engine: BridgeEngine,
-  options: { elicitation?: boolean } = {},
+  options: { elicitation?: boolean; watchChanges?: boolean } = {},
 ): void {
-  for (const decl of engine.listTools()) {
-    const shape =
-      decl.inputSchema instanceof ZodObject
-        ? (decl.inputSchema.shape as Record<string, z.ZodType>)
-        : { args: decl.inputSchema };
+  const registrations = new Map<string, { declaration: ToolDeclaration; tool: RegisteredTool }>();
+  const synchronize = () => {
+    const declarations = engine.listTools();
+    const names = new Set(declarations.map(({ name }) => name));
+    for (const [name, entry] of registrations) {
+      if (!names.has(name)) {
+        entry.tool.remove();
+        registrations.delete(name);
+      }
+    }
+    for (const declaration of declarations) {
+      const entry = registrations.get(declaration.name);
+      if (entry?.declaration === declaration) continue;
+      if (entry) {
+        entry.tool.update({
+          description: declaration.description,
+          paramsSchema: toolInputShape(declaration),
+        });
+        entry.declaration = declaration;
+      } else {
+        const tool = register(declaration);
+        registrations.set(declaration.name, { declaration, tool });
+      }
+    }
+  };
 
-    server.registerTool(
+  function register(decl: ToolDeclaration): RegisteredTool {
+    return server.registerTool(
       decl.name,
       {
         description: decl.description,
-        inputSchema: shape,
+        inputSchema: toolInputShape(decl),
       },
       async (args: unknown, extra?: ToolExtra) => {
         const record =
@@ -72,4 +94,19 @@ export function registerBridgeTools(
       },
     );
   }
+
+  synchronize();
+  if (options.watchChanges === false) return;
+  const dispose = engine.onToolsChanged(synchronize);
+  const onclose = server.server.onclose;
+  server.server.onclose = () => {
+    dispose();
+    onclose?.();
+  };
+}
+
+function toolInputShape(decl: ToolDeclaration): Record<string, z.ZodType> {
+  return decl.inputSchema instanceof ZodObject
+    ? (decl.inputSchema.shape as Record<string, z.ZodType>)
+    : { args: decl.inputSchema };
 }

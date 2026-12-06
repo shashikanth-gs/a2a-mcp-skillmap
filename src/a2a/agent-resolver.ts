@@ -18,12 +18,13 @@ import { z } from 'zod';
 import { DefaultAgentCardResolver } from '@a2a-js/sdk/client';
 import type { AgentCard } from '@a2a-js/sdk';
 import type { AgentAuthProvider, AgentConnectionPolicy, ResolvedAgent } from '../types/index.js';
+import { normalizeSkills, type A2AAgentMeta, type A2AInputSkill } from './skill-normalizer.js';
 import {
-  normalizeSkills,
-  type A2AAgentMeta,
-  type A2AInputSkill,
-} from './skill-normalizer.js';
-import { CardUrlResolutionError, parseAgentUrl, resolveCardUrl } from './card-url.js';
+  CardUrlResolutionError,
+  parseAgentUrl,
+  resolveCardUrl,
+  type ResolvedCard,
+} from './card-url.js';
 import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
 
 // ---------------------------------------------------------------------------
@@ -31,33 +32,40 @@ import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
 // ---------------------------------------------------------------------------
 
 /** Validates the minimum shape our bridge requires. */
-export const AgentCardShapeSchema = z.object({
-  name: z.string().min(1),
-  description: z.string().default(''),
-  version: z.string().min(1),
-  url: z.string().min(1).optional(),
-  supportedInterfaces: z.array(z.object({
-    url: z.string().min(1),
-    protocolBinding: z.string().min(1),
-    protocolVersion: z.string().min(1),
-  })).min(1).optional(),
-  protocolVersion: z.string().optional(),
-  defaultInputModes: z.array(z.string()).default([]),
-  defaultOutputModes: z.array(z.string()).default([]),
-  skills: z.array(
-    z.object({
-      id: z.string().min(1),
-      name: z.string().min(1),
-      description: z.string().optional(),
-      tags: z.array(z.string()).default([]),
-      inputModes: z.array(z.string()).optional(),
-      outputModes: z.array(z.string()).optional(),
-      inputSchema: z.record(z.string(), z.unknown()).optional(),
-    }),
-  ),
-}).refine((card) => card.url !== undefined || card.supportedInterfaces !== undefined, {
-  message: 'Expected url or supportedInterfaces',
-});
+export const AgentCardShapeSchema = z
+  .object({
+    name: z.string().min(1),
+    description: z.string().default(''),
+    version: z.string().min(1),
+    url: z.string().min(1).optional(),
+    supportedInterfaces: z
+      .array(
+        z.object({
+          url: z.string().min(1),
+          protocolBinding: z.string().min(1),
+          protocolVersion: z.string().min(1),
+        }),
+      )
+      .min(1)
+      .optional(),
+    protocolVersion: z.string().optional(),
+    defaultInputModes: z.array(z.string()).default([]),
+    defaultOutputModes: z.array(z.string()).default([]),
+    skills: z.array(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        description: z.string().optional(),
+        tags: z.array(z.string()).default([]),
+        inputModes: z.array(z.string()).optional(),
+        outputModes: z.array(z.string()).optional(),
+        inputSchema: z.record(z.string(), z.unknown()).optional(),
+      }),
+    ),
+  })
+  .refine((card) => card.url !== undefined || card.supportedInterfaces !== undefined, {
+    message: 'Expected url or supportedInterfaces',
+  });
 
 export type AgentCardShape = z.infer<typeof AgentCardShapeSchema>;
 
@@ -66,10 +74,7 @@ export type AgentCardShape = z.infer<typeof AgentCardShapeSchema>;
 // ---------------------------------------------------------------------------
 
 export class AgentResolutionError extends Error {
-  public readonly code:
-    | 'AGENT_FETCH_FAILED'
-    | 'AGENT_CARD_INVALID'
-    | 'AGENT_CARD_EMPTY';
+  public readonly code: 'AGENT_FETCH_FAILED' | 'AGENT_CARD_INVALID' | 'AGENT_CARD_EMPTY';
   public readonly agentUrl: string;
   public readonly cause?: unknown;
 
@@ -104,6 +109,7 @@ export type AgentCardFetcher = (
   inputUrl: string,
   auth?: AgentAuthProvider,
   policy?: AgentConnectionPolicy,
+  signal?: AbortSignal,
 ) => Promise<{ cardUrl: string; raw: unknown } | unknown>;
 
 export interface AgentResolverOptions {
@@ -111,11 +117,27 @@ export interface AgentResolverOptions {
   fetcher?: AgentCardFetcher;
 }
 
+type ProtocolVersion = '1.0' | '0.3';
+
+interface FetchedAgentCard {
+  cardUrl: string;
+  raw: unknown;
+  http?: ResolvedCard;
+  protocolVersion?: ProtocolVersion;
+}
+
+interface CachedAgentCard extends FetchedAgentCard {
+  agent: ResolvedAgent;
+  auth?: AgentAuthProvider;
+  policy?: AgentConnectionPolicy;
+}
+
 export class AgentResolver {
-  private readonly fetcher: AgentCardFetcher;
+  private readonly fetcher?: AgentCardFetcher;
+  private readonly lastCards = new Map<string, CachedAgentCard>();
 
   constructor(options: AgentResolverOptions = {}) {
-    this.fetcher = options.fetcher ?? defaultAgentCardFetcher;
+    this.fetcher = options.fetcher;
   }
 
   /** Fetch + validate + normalize. Returns a `ResolvedAgent`. */
@@ -123,11 +145,15 @@ export class AgentResolver {
     agentUrl: string,
     auth?: AgentAuthProvider,
     policy?: AgentConnectionPolicy,
+    signal?: AbortSignal,
   ): Promise<ResolvedAgent> {
-    let fetched: { cardUrl: string; raw: unknown };
+    const previous = this.lastCards.get(agentUrl);
+    const cached = previous?.auth === auth && previous?.policy === policy ? previous : undefined;
+    let fetched: FetchedAgentCard;
     try {
-      const returned = await this.fetcher(agentUrl, auth, policy);
-      fetched = normalizeFetcherReturn(returned, agentUrl);
+      fetched = !this.fetcher
+        ? await defaultAgentCardFetcher(agentUrl, auth, policy, cached, signal)
+        : normalizeFetcherReturn(await this.fetcher(agentUrl, auth, policy, signal), agentUrl);
     } catch (err) {
       throw new AgentResolutionError(
         `Failed to fetch agent card: ${String(err instanceof Error ? err.message : err)}`,
@@ -137,12 +163,13 @@ export class AgentResolver {
       );
     }
 
+    if (cached && fetched.raw === cached.raw && fetched.cardUrl === cached.cardUrl) {
+      this.lastCards.set(agentUrl, { ...fetched, auth, policy, agent: cached.agent });
+      return cached.agent;
+    }
+
     if (fetched.raw === null || fetched.raw === undefined) {
-      throw new AgentResolutionError(
-        'Agent card was empty',
-        'AGENT_CARD_EMPTY',
-        agentUrl,
-      );
+      throw new AgentResolutionError('Agent card was empty', 'AGENT_CARD_EMPTY', agentUrl);
     }
 
     const parsed = AgentCardShapeSchema.safeParse(fetched.raw);
@@ -158,7 +185,7 @@ export class AgentResolver {
     }
     const card = parsed.data;
     let a2aCard: AgentCard | undefined;
-    if (this.fetcher === defaultAgentCardFetcher) {
+    if (!this.fetcher) {
       try {
         a2aCard = prepareAgentCard(fetched.raw, agentUrl, fetched.cardUrl, policy);
       } catch (error) {
@@ -180,7 +207,7 @@ export class AgentResolver {
 
     const { accepted } = normalizeSkills(card.skills as A2AInputSkill[], agentMeta);
 
-    return {
+    const agent: ResolvedAgent = {
       url: agentUrl,
       cardUrl: fetched.cardUrl,
       id: agentMeta.agentId,
@@ -191,6 +218,8 @@ export class AgentResolver {
       rawCard: fetched.raw,
       ...(a2aCard ? { a2aCard } : {}),
     };
+    if (fetched.http) this.lastCards.set(agentUrl, { ...fetched, auth, policy, agent });
+    return agent;
   }
 }
 
@@ -245,30 +274,41 @@ export async function defaultAgentCardFetcher(
   agentUrl: string,
   auth?: AgentAuthProvider,
   policy?: AgentConnectionPolicy,
-): Promise<{ cardUrl: string; raw: unknown }> {
+  cached?: FetchedAgentCard,
+  signal?: AbortSignal,
+): Promise<FetchedAgentCard> {
   const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'card' });
-  const fetchCard = (version: '1.0' | '0.3') =>
-    resolveCardUrl(agentUrl, fetchImpl, { Accept: 'application/json', 'A2A-Version': version });
-  const firstVersion = policy?.protocolVersion ?? '1.0';
+  const fetchCard = (version: ProtocolVersion) =>
+    resolveCardUrl(
+      agentUrl,
+      (input, init) => fetchImpl(input, { ...init, signal }),
+      { Accept: 'application/json', 'A2A-Version': version },
+      cached?.protocolVersion === version ? cached.http : undefined,
+    );
+  let version: ProtocolVersion = policy?.protocolVersion ?? '1.0';
   let response;
   try {
-    response = await fetchCard(firstVersion);
+    response = await fetchCard(version);
   } catch (error) {
     if (
       policy?.protocolVersion !== undefined ||
       !(error instanceof CardUrlResolutionError) ||
-      !error.attempts.some(({ status }) => status !== undefined && [400, 406, 415, 426].includes(status))
-    ) throw error;
-    response = await fetchCard('0.3');
+      !error.attempts.some(
+        ({ status }) => status !== undefined && [400, 406, 415, 426].includes(status),
+      )
+    )
+      throw error;
+    version = '0.3';
+    response = await fetchCard(version);
   }
   const { cardUrl, cardText } = response;
   let raw: unknown;
   try {
-    raw = JSON.parse(cardText);
+    raw = cached?.http?.cardText === cardText ? cached.raw : JSON.parse(cardText);
   } catch {
     throw new Error('Invalid agent card JSON');
   }
-  return { cardUrl, raw };
+  return { cardUrl, raw, http: response, protocolVersion: version };
 }
 
 const sdkCardResolver = new DefaultAgentCardResolver({ legacyCompat: { enabled: true } });

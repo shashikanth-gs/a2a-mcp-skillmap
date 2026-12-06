@@ -35,6 +35,7 @@ export interface RawConfig {
     auth?: { mode?: string; token?: string; headerName?: string };
   }>;
   requireAllAgents?: boolean;
+  cardRefreshMs?: number;
   transport?: string;
   http?: {
     port?: number;
@@ -241,6 +242,7 @@ function mergeRaw(low: Partial<RawConfig>, high: Partial<RawConfig>): Partial<Ra
   // Top-level scalars
   if (high.agents !== undefined) result.agents = high.agents;
   if (high.requireAllAgents !== undefined) result.requireAllAgents = high.requireAllAgents;
+  if (high.cardRefreshMs !== undefined) result.cardRefreshMs = high.cardRefreshMs;
   if (high.transport !== undefined) result.transport = high.transport;
   if (high.responseMode !== undefined) result.responseMode = high.responseMode;
   if (high.fallbackTool !== undefined) result.fallbackTool = high.fallbackTool;

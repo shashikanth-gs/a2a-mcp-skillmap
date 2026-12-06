@@ -43,6 +43,8 @@ export interface ResolvedCard {
   cardUrl: string;
   /** The raw response body (decoded as text). */
   cardText: string;
+  requestUrl?: string;
+  etag?: string;
 }
 
 export class CardUrlResolutionError extends Error {
@@ -50,13 +52,12 @@ export class CardUrlResolutionError extends Error {
   public readonly input: string;
   public readonly attempts: Array<{ url: string; status?: number; error?: string }>;
 
-  constructor(
-    input: string,
-    attempts: Array<{ url: string; status?: number; error?: string }>,
-  ) {
+  constructor(input: string, attempts: Array<{ url: string; status?: number; error?: string }>) {
     const summary = attempts
       .map((a) =>
-        a.status !== undefined ? `${new URL(a.url).pathname} returned HTTP ${a.status}` : `${new URL(a.url).pathname} failed (${a.error})`,
+        a.status !== undefined
+          ? `${new URL(a.url).pathname} returned HTTP ${a.status}`
+          : `${new URL(a.url).pathname} failed (${a.error})`,
       )
       .join('; ');
     super(`Could not fetch agent card from ${new URL(input).origin}: ${summary}`);
@@ -80,6 +81,7 @@ export async function resolveCardUrl(
   input: string,
   fetchImpl: typeof fetch = fetch,
   headers: HeadersInit = { Accept: 'application/json' },
+  cached?: ResolvedCard,
 ): Promise<ResolvedCard> {
   const source = parseAgentUrl(input);
   const candidates = EXPLICIT_CARD_RE.test(source.pathname)
@@ -94,11 +96,22 @@ export async function resolveCardUrl(
 
   for (const url of candidates) {
     try {
-      const response = await fetchImpl(url, {
-        headers,
-      });
+      const conditional = cached?.requestUrl === url && cached.etag ? cached : undefined;
+      const requestHeaders = new Headers(headers);
+      if (conditional?.etag) requestHeaders.set('If-None-Match', conditional.etag);
+      let response = await fetchImpl(url, { headers: requestHeaders });
+      if (conditional && response.status === 304) {
+        if ((response.url || url) === conditional.cardUrl) return conditional;
+        // The same request was redirected to a different resource.
+        response = await fetchImpl(url, { headers });
+      }
       if (response.ok) {
-        return { cardUrl: response.url || url, cardText: await response.text() };
+        return {
+          cardUrl: response.url || url,
+          cardText: await response.text(),
+          requestUrl: url,
+          etag: response.headers?.get('etag') ?? undefined,
+        };
       }
       await response.body?.cancel();
       attempts.push({ url, status: response.status });

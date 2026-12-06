@@ -55,6 +55,7 @@ export function buildProgram(): Command {
     )
     .option('--config <path>', 'Path to JSON configuration file')
     .option('--require-all', 'Exit if any configured agent is unavailable')
+    .option('--card-refresh-ms <ms>', 'Interval for refreshing available agents (0 disables)', Number)
     .option(
       '--sync-budget-ms <ms>',
       'Max milliseconds to wait for an A2A response before switching to async task polling (0 = no limit)',
@@ -73,6 +74,7 @@ export function buildProgram(): Command {
 interface ParsedFlags {
   a2aUrl?: string[];
   requireAll?: boolean;
+  cardRefreshMs?: number;
   transport?: string;
   port?: number;
   host?: string;
@@ -91,6 +93,7 @@ function flagsToRawConfig(flags: ParsedFlags): Partial<RawConfig> {
     out.agents = flags.a2aUrl.map((url) => ({ url }));
   }
   if (flags.requireAll !== undefined) out.requireAllAgents = flags.requireAll;
+  if (flags.cardRefreshMs !== undefined) out.cardRefreshMs = flags.cardRefreshMs;
   if (flags.transport !== undefined) out.transport = flags.transport;
   if (flags.port !== undefined) out.http = { port: flags.port };
   if (flags.host !== undefined) out.http = { ...out.http, host: flags.host };

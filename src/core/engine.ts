@@ -64,6 +64,7 @@ export interface BridgeEngineOptions {
   projector?: ResponseProjector;
   responseMode?: ResponseMode;
   syncBudgetMs?: number;
+  cardRefreshMs?: number;
   agentConfigs: AgentConfig[];
   authProviders?: Map<string, AgentAuthProvider>;
   fallbackTool?: FallbackMode;
@@ -82,12 +83,16 @@ export class BridgeEngine {
   private readonly projector: ResponseProjector;
   private readonly responseMode: ResponseMode;
   private readonly syncBudgetMs: number;
+  private readonly cardRefreshMs: number;
   private readonly agentConfigs: AgentConfig[];
   private readonly authProviders: Map<string, AgentAuthProvider>;
   private readonly fallbackTool: FallbackMode;
   private readonly logger: Logger;
 
   private tools: ToolDeclaration[] = [];
+  private readonly taskTools = this.buildTaskTools();
+  private readonly toolListeners = new Set<() => void>();
+  private stopRefreshing?: () => void;
   private skillByTool = new Map<string, ResolvedSkill>();
   private readonly runtime: InvocationRuntime;
   private initialized = false;
@@ -100,6 +105,7 @@ export class BridgeEngine {
     this.projector = options.projector ?? new DefaultResponseProjector();
     this.responseMode = options.responseMode ?? 'artifact';
     this.syncBudgetMs = options.syncBudgetMs ?? 30_000;
+    this.cardRefreshMs = options.cardRefreshMs ?? 0;
     this.agentConfigs = options.agentConfigs;
     this.authProviders = options.authProviders ?? new Map();
     this.fallbackTool = options.fallbackTool ?? 'message';
@@ -117,25 +123,60 @@ export class BridgeEngine {
     for (const cfg of this.agentConfigs) {
       this.registry.registerAgent(cfg);
     }
+    this.stopRefreshing?.();
     const resolved = await this.registry.resolveAll();
     for (const agent of resolved) this.dispatcher.updateAgent?.(agent);
-    const agents = resolved.map((a) => applyFallbackSkill(a, this.fallbackTool));
-
-    this.tools = this.toolGenerator.generateTools(agents);
-    this.skillByTool = new Map();
-    for (const decl of this.tools) {
-      const source = decl.metadata;
-      const agent = agents.find((a) => a.url === source.agentUrl);
-      const skill = agent?.skills.find((s) => s.id === source.skillId);
-      if (skill) this.skillByTool.set(decl.name, skill);
-    }
-
     this.initialized = true;
+    this.refreshTools();
+    this.stopRefreshing = this.registry.startRefreshing(this.cardRefreshMs, (agent) => {
+      this.dispatcher.updateAgent?.(agent);
+      this.refreshTools();
+    });
   }
 
   async shutdown(): Promise<void> {
-    // No active resources today — leave as a hook.
+    this.stopRefreshing?.();
+    this.stopRefreshing = undefined;
+    this.toolListeners.clear();
     this.initialized = false;
+  }
+
+  onToolsChanged(listener: () => void): () => void {
+    this.toolListeners.add(listener);
+    return () => { this.toolListeners.delete(listener); };
+  }
+
+  private refreshTools(): void {
+    // Use configured order so collisions resolve deterministically even when
+    // agents become available at different times.
+    const urls = new Set(this.agentConfigs.map(({ url }) => url));
+    const agents = [...urls].flatMap((url) => {
+      const agent = this.registry.getAgent(url);
+      return agent ? [applyFallbackSkill(agent, this.fallbackTool)] : [];
+    });
+    const agentByUrl = new Map(agents.map((agent) => [agent.url, agent]));
+    const previousTools = new Map(this.tools.map((tool) => [tool.name, tool]));
+    const skills = new Map<string, ResolvedSkill>();
+    const tools = this.toolGenerator.generateTools(agents).map((tool) => {
+      const { agentUrl, skillId } = tool.metadata;
+      const skill = agentByUrl.get(agentUrl)?.skills.find((item) => item.id === skillId);
+      if (skill) skills.set(tool.name, skill);
+      const previous = previousTools.get(tool.name);
+      return previous && JSON.stringify(skill) === JSON.stringify(this.skillByTool.get(tool.name))
+        ? previous
+        : tool;
+    });
+    const changed = tools.length !== this.tools.length || tools.some((tool, index) => tool !== this.tools[index]);
+    this.tools = tools;
+    this.skillByTool = skills;
+    if (!changed) return;
+    for (const listener of this.toolListeners) {
+      try {
+        listener();
+      } catch {
+        this.logger.warn('Failed to update an MCP tool list');
+      }
+    }
   }
 
   /**
@@ -143,7 +184,7 @@ export class BridgeEngine {
    * built-in task-management tools.
    */
   listTools(): ToolDeclaration[] {
-    return [...this.tools, ...this.buildTaskTools()];
+    return [...this.tools, ...this.taskTools];
   }
 
   /** Execute a tool call, returning a ready-to-send `CallToolResult`. */

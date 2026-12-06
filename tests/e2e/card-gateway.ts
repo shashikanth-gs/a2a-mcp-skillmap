@@ -12,15 +12,24 @@ export async function startCardGateway(
   const requests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
   let gatewayUrl = '';
   let interrupted = false;
+  let revision = 0;
+  let exposedSkills: string[] | undefined;
   const gateway = createServer((request, response) => {
     const path = request.url ?? '/';
     requests.push({ path, headers: request.headers });
     if (path.includes('/.well-known/')) {
+      const etag = '"fixture-' + revision + '"';
+      if (request.headers['if-none-match'] === etag) {
+        response.writeHead(304, { ETag: etag }).end();
+        return;
+      }
       void (async () => {
         const cardResponse = await fetch(wrapperUrl + path, {
           headers: { 'A2A-Version': String(request.headers['a2a-version'] ?? '0.3') },
         });
         const card = await cardResponse.json();
+        if (exposedSkills)
+          card.skills = card.skills.filter(({ id }: { id: string }) => exposedSkills?.includes(id));
         const replaceOrigin = (url: string): string =>
           options.preserveInterfaceOrigin ? url : url.replace(wrapperUrl, gatewayUrl);
         if (card.url) card.url = replaceOrigin(card.url);
@@ -38,7 +47,7 @@ export async function startCardGateway(
             )
             .map((item: { url: string }) => ({ ...item, url: replaceOrigin(item.url) }));
         }
-        response.writeHead(cardResponse.status, { 'Content-Type': 'application/json' });
+        response.writeHead(cardResponse.status, { 'Content-Type': 'application/json', ETag: etag });
         response.end(JSON.stringify(card));
       })().catch((error) => response.destroy(error));
       return;
@@ -85,6 +94,10 @@ export async function startCardGateway(
   return {
     url: gatewayUrl,
     requests,
+    exposeSkills(skills: string[]) {
+      exposedSkills = skills;
+      revision++;
+    },
     stop: async () => {
       const stopped = once(gateway, 'close');
       gateway.close();
