@@ -173,10 +173,19 @@ export interface ResponseProjector {
 // Agent Configuration
 // ---------------------------------------------------------------------------
 
+/** Per-agent request policy. */
+export interface AgentConnectionPolicy {
+  allowedHosts?: string[];
+  blockPrivateNetworks?: boolean;
+  cardTimeoutMs?: number;
+  requestTimeoutMs?: number;
+}
+
 /** Per-agent configuration entry. */
-export interface AgentConfig {
+export interface AgentConfig extends AgentConnectionPolicy {
   url: string;
   name?: string;
+  headers?: Record<string, string>;
   auth: {
     mode: 'none' | 'bearer' | 'api_key';
     token?: string;

@@ -93,6 +93,8 @@ Then start the bridge against that file:
 npx a2a-mcp-skillmap --config ./bridge.json
 ```
 
+The bridge sends configured credentials and custom `headers` only to the origin of each `agents[].url`. `allowedHosts` permits other endpoints by exact hostname and optional port, with no bridge credentials. `blockPrivateNetworks: true` requires public addresses. `cardTimeoutMs` defaults to 10000 and `requestTimeoutMs` to 60000. Use `${ENV}` or `${ENV:-default}` in config string values to supply credentials and other settings from the environment.
+
 Set an optional `name` on an agent to use it as the prefix in `{name}__{skillId}`. Names must be unique, with 1–32 ASCII letters, digits, underscores, or hyphens. Entries without `name` use the card name. The bridge sanitizes and limits tool names to 64 characters, adding a hash when truncating or resolving a collision. The task tools are global.
 
 The bridge loads both agents (each with its own outbound credential), exposes a single HTTP endpoint at `http://localhost:3000/mcp`, and requires MCP clients to authenticate with the `my-mcp-secret` bearer token on the way in.

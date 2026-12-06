@@ -12,6 +12,7 @@ import type {
   ResolvedAgent,
 } from '../types/index.js';
 import { AgentResolver } from '../a2a/agent-resolver.js';
+import { formatAgentOrigin } from '../a2a/card-url.js';
 import { MemoryRegistryStore } from '../storage/memory-registry-store.js';
 import { createLogger, type Logger } from './logger.js';
 
@@ -123,7 +124,7 @@ export class AgentRegistry {
       const error = outcome.reason as AgentRegistryError;
       errors.push(error);
       this.logger.warn(
-        { agentUrl: config.url, agentName: config.name },
+        { agentOrigin: formatAgentOrigin(config.url), agentName: config.name },
         error.message,
       );
     });
@@ -176,7 +177,7 @@ export class AgentRegistry {
     let lastErr: unknown;
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt++) {
       try {
-        const agent = await this.resolver.resolve(agentUrl, auth);
+        const agent = await this.resolver.resolve(agentUrl, auth, config);
         return name === undefined ? agent : { ...agent, toolPrefix: name };
       } catch (err) {
         lastErr = err;

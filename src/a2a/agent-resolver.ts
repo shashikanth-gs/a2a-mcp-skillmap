@@ -15,13 +15,14 @@
  */
 
 import { z } from 'zod';
-import type { AgentAuthProvider, ResolvedAgent } from '../types/index.js';
+import type { AgentAuthProvider, AgentConnectionPolicy, ResolvedAgent } from '../types/index.js';
 import {
   normalizeSkills,
   type A2AAgentMeta,
   type A2AInputSkill,
 } from './skill-normalizer.js';
-import { resolveCardUrl } from './card-url.js';
+import { parseAgentUrl, resolveCardUrl } from './card-url.js';
+import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
 
 // ---------------------------------------------------------------------------
 // Zod schema for agent card validation (subset we actually consume)
@@ -93,6 +94,7 @@ export class AgentResolutionError extends Error {
 export type AgentCardFetcher = (
   inputUrl: string,
   auth?: AgentAuthProvider,
+  policy?: AgentConnectionPolicy,
 ) => Promise<{ cardUrl: string; raw: unknown } | unknown>;
 
 export interface AgentResolverOptions {
@@ -111,14 +113,15 @@ export class AgentResolver {
   async resolve(
     agentUrl: string,
     auth?: AgentAuthProvider,
+    policy?: AgentConnectionPolicy,
   ): Promise<ResolvedAgent> {
     let fetched: { cardUrl: string; raw: unknown };
     try {
-      const returned = await this.fetcher(agentUrl, auth);
+      const returned = await this.fetcher(agentUrl, auth, policy);
       fetched = normalizeFetcherReturn(returned, agentUrl);
     } catch (err) {
       throw new AgentResolutionError(
-        `Failed to fetch agent card from ${agentUrl}: ${String(err instanceof Error ? err.message : err)}`,
+        `Failed to fetch agent card: ${String(err instanceof Error ? err.message : err)}`,
         'AGENT_FETCH_FAILED',
         agentUrl,
         err,
@@ -127,7 +130,7 @@ export class AgentResolver {
 
     if (fetched.raw === null || fetched.raw === undefined) {
       throw new AgentResolutionError(
-        `Agent card at ${fetched.cardUrl} was empty`,
+        'Agent card was empty',
         'AGENT_CARD_EMPTY',
         agentUrl,
       );
@@ -136,7 +139,7 @@ export class AgentResolver {
     const parsed = AgentCardShapeSchema.safeParse(fetched.raw);
     if (!parsed.success) {
       throw new AgentResolutionError(
-        `Agent card at ${fetched.cardUrl} failed schema validation: ${parsed.error.issues
+        `Agent card failed schema validation: ${parsed.error.issues
           .map((i) => `${i.path.join('.')}: ${i.message}`)
           .join('; ')}`,
         'AGENT_CARD_INVALID',
@@ -145,6 +148,18 @@ export class AgentResolver {
       );
     }
     const card = parsed.data;
+    if (this.fetcher === defaultAgentCardFetcher) {
+      try {
+        validateAgentEndpoint(agentUrl, parseAgentUrl(card.url, fetched.cardUrl).href, policy);
+      } catch (error) {
+        throw new AgentResolutionError(
+          error instanceof Error ? error.message : 'Invalid agent endpoint',
+          'AGENT_CARD_INVALID',
+          agentUrl,
+          error,
+        );
+      }
+    }
 
     const agentMeta: A2AAgentMeta = {
       agentUrl,
@@ -218,17 +233,15 @@ function deriveAgentId(card: AgentCardShape, agentUrl: string): string {
 async function defaultAgentCardFetcher(
   agentUrl: string,
   auth?: AgentAuthProvider,
+  policy?: AgentConnectionPolicy,
 ): Promise<{ cardUrl: string; raw: unknown }> {
-  const fetchImpl: typeof fetch = auth
-    ? (async (input, init) => {
-        const headers = new Headers(init?.headers ?? {});
-        const bag: Record<string, string> = {};
-        auth.applyAuth(bag);
-        for (const [k, v] of Object.entries(bag)) headers.set(k, v);
-        return fetch(input, { ...init, headers });
-      }) as typeof fetch
-    : fetch;
-
+  const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'card' });
   const { cardUrl, cardText } = await resolveCardUrl(agentUrl, fetchImpl);
-  return { cardUrl, raw: JSON.parse(cardText) as unknown };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(cardText);
+  } catch {
+    throw new Error('Invalid agent card JSON');
+  }
+  return { cardUrl, raw };
 }

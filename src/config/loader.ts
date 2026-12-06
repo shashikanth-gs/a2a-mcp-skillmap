@@ -25,6 +25,11 @@ export interface RawConfig {
   agents?: Array<{
     url: string;
     name?: string;
+    headers?: Record<string, string>;
+    allowedHosts?: string[];
+    blockPrivateNetworks?: boolean;
+    cardTimeoutMs?: number;
+    requestTimeoutMs?: number;
     auth?: { mode?: string; token?: string; headerName?: string };
   }>;
   requireAllAgents?: boolean;
@@ -286,6 +291,10 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   const agents = clone['agents'] as Array<Record<string, unknown>> | undefined;
   if (Array.isArray(agents)) {
     for (const agent of agents) {
+      const headers = agent['headers'] as Record<string, string> | undefined;
+      if (headers) {
+        for (const key of Object.keys(headers)) headers[key] = '[REDACTED]';
+      }
       const auth = agent['auth'] as Record<string, unknown> | undefined;
       if (auth && auth['token'] !== undefined) {
         auth['token'] = '[REDACTED]';
@@ -305,6 +314,30 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   }
 
   return clone;
+}
+
+function resolveConfigEnv(
+  input: unknown,
+  env: Record<string, string | undefined>,
+): unknown {
+  if (typeof input === 'string') {
+    return input.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_match, name: string, fallback?: string) => {
+      const value = Object.hasOwn(env, name) ? env[name] : undefined;
+      if (fallback !== undefined) return value || fallback;
+      if (value !== undefined) return value;
+      throw new ConfigLoadError(
+        `Required environment variable ${name} is unset`,
+        'CONFIG_ENV_MISSING',
+      );
+    });
+  }
+  if (Array.isArray(input)) return input.map((entry) => resolveConfigEnv(entry, env));
+  if (input && typeof input === 'object') {
+    return Object.fromEntries(
+      Object.entries(input).map(([key, value]) => [key, resolveConfigEnv(value, env)]),
+    );
+  }
+  return input;
 }
 
 // ---------------------------------------------------------------------------
@@ -328,9 +361,8 @@ export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
     : {};
 
   // 2. Load env vars (middle precedence)
-  const envConfig: Partial<RawConfig> = sources.env
-    ? configFromEnv(sources.env)
-    : {};
+  const substitutionEnv = sources.env ?? process.env;
+  const envConfig: Partial<RawConfig> = sources.env ? configFromEnv(sources.env) : {};
 
   // 3. CLI flags (highest precedence)
   const cliConfig: Partial<RawConfig> = sources.cli ?? {};
@@ -340,12 +372,14 @@ export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
 
   // 5. Validate against schema
   try {
-    return BridgeConfigSchema.parse(merged);
+    return BridgeConfigSchema.parse(resolveConfigEnv(merged, substitutionEnv));
   } catch (err: unknown) {
     if (err instanceof ZodError) {
       const fields = err.issues.map((issue) => ({
         path: issue.path.join('.'),
-        message: issue.message,
+        message: String(issue.code) === 'invalid_enum_value' || String(issue.code) === 'invalid_value'
+          ? 'Unsupported value'
+          : issue.message,
       }));
       throw new ConfigLoadError(
         `Configuration validation failed: ${fields.map((f) => `${f.path}: ${f.message}`).join('; ')}`,

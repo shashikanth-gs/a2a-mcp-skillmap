@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.
 - Per-agent `name` aliases provide stable tool prefixes independently of card names. `--require-all` enables strict startup.
 - **Trace-context forwarding to sub-agents.** The caller's W3C trace context is read from each tool call, from `params._meta.traceparent` (Copilot, stdio and HTTP) or an HTTP `traceparent` header (Claude Code, HTTP), validated strictly, and forwarded to the sub-agent as an HTTP `traceparent`/`tracestate` header and in `message.metadata`. Calls with no context behave exactly as before.
 - **CLIENT span per delegated call** when a tracer is registered (`setOtelTracer`); its context is the one forwarded. New `setOtelApi()` for environments where the optional `@opentelemetry/api` peer cannot be dynamically imported.
@@ -16,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Startup serves healthy agents even when another configured agent is unavailable. Unavailable agents are logged to stderr with the resolution error.
 - **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
+
+### Security
+- Scope outbound credentials to the configured agent origin. Validate advertised endpoints and card redirects, enforce request deadlines, and support optional blocking of private network addresses.
 
 ## [0.2.1] — 2026-05-13
 

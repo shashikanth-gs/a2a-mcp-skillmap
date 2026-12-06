@@ -1,5 +1,9 @@
 # Security Policy
 
+## Outbound connections
+
+Configure each agent with an HTTP or HTTPS URL. Outbound bearer tokens, API keys, and custom headers are scoped to that URL's origin. Other origins require an explicit `allowedHosts` entry and receive no bridge credentials. Card redirects follow the same policy. Operation redirects are denied. Set `blockPrivateNetworks` to require public IP addresses at connect time. Loopback and private addresses remain available by default for local agent deployments. Store credentials in environment variables and reference them with `${ENV}` in a config file.
+
 ## Reporting a vulnerability
 
 Please report security issues privately via [GitHub Security Advisories](https://github.com/shashikanth-gs/a2a-mcp-skillmap/security/advisories/new). Do not open public issues for suspected vulnerabilities.

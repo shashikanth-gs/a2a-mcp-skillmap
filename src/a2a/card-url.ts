@@ -14,6 +14,27 @@
  * @module a2a/card-url
  */
 
+export function parseAgentUrl(value: string, base?: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    throw new Error('Invalid agent URL');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Agent URLs must use HTTP or HTTPS without user information');
+  }
+  return url;
+}
+
+export function formatAgentOrigin(value: string): string {
+  try {
+    return parseAgentUrl(value).origin;
+  } catch {
+    return '(invalid agent URL)';
+  }
+}
+
 const EXPLICIT_CARD_RE = /\.(json|yaml|yml)$/i;
 const CANDIDATE_PATHS = ['.well-known/agent-card.json', '.well-known/agent.json'] as const;
 
@@ -35,10 +56,10 @@ export class CardUrlResolutionError extends Error {
   ) {
     const summary = attempts
       .map((a) =>
-        a.status !== undefined ? `${a.url} → ${a.status}` : `${a.url} → ${a.error}`,
+        a.status !== undefined ? `${new URL(a.url).pathname} returned HTTP ${a.status}` : `${new URL(a.url).pathname} failed (${a.error})`,
       )
       .join('; ');
-    super(`Could not fetch agent card from ${input}: ${summary}`);
+    super(`Could not fetch agent card from ${new URL(input).origin}: ${summary}`);
     this.name = 'CardUrlResolutionError';
     this.input = input;
     this.attempts = attempts;
@@ -59,9 +80,14 @@ export async function resolveCardUrl(
   input: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResolvedCard> {
-  const candidates = EXPLICIT_CARD_RE.test(input)
-    ? [input]
-    : CANDIDATE_PATHS.map((p) => joinPath(input, p));
+  const source = parseAgentUrl(input);
+  const candidates = EXPLICIT_CARD_RE.test(source.pathname)
+    ? [source.href]
+    : CANDIDATE_PATHS.map((path) => {
+        const candidate = new URL(source.href);
+        candidate.pathname = joinPath(source.pathname, path);
+        return candidate.href;
+      });
 
   const attempts: Array<{ url: string; status?: number; error?: string }> = [];
 
@@ -71,8 +97,9 @@ export async function resolveCardUrl(
         headers: { Accept: 'application/json' },
       });
       if (response.ok) {
-        return { cardUrl: url, cardText: await response.text() };
+        return { cardUrl: response.url || url, cardText: await response.text() };
       }
+      await response.body?.cancel();
       attempts.push({ url, status: response.status });
     } catch (err) {
       attempts.push({

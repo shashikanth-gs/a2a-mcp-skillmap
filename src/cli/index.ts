@@ -144,6 +144,7 @@ export async function runCli(
   const dispatcher =
     overrides.bridgeOptions?.dispatcher ??
     new DefaultA2ADispatcher({
+      agents: config.agents,
       propagation: {
         forwardTraceContext: config.propagation.forwardTraceContext,
         ...(config.propagation.parentAgentId !== undefined

@@ -29,6 +29,7 @@ export interface LoggerOptions {
 const DEFAULT_REDACT = [
   // Config-shape tokens
   'config.agents[*].auth.token',
+  'config.agents[*].headers.*',
   'config.http.inboundAuth.token',
   // Ad-hoc keys commonly used in structured events
   '*.token',

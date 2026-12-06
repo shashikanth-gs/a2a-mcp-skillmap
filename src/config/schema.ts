@@ -9,6 +9,16 @@
  */
 
 import { z } from 'zod';
+import { parseAgentUrl } from '../a2a/card-url.js';
+
+function validHeaderName(name: string): boolean {
+  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) &&
+    !/^(?:host|content-length|content-type|connection|transfer-encoding|upgrade|a2a-version)$/i.test(name);
+}
+
+function validHeaderValue(value: string): boolean {
+  return !/[\u0000-\u0008\u000A-\u001F\u007F\u0100-\uFFFF]/.test(value);
+}
 
 // ---------------------------------------------------------------------------
 // Schema Definition
@@ -24,13 +34,25 @@ export const BridgeConfigSchema = z.object({
   agents: z
     .array(
       z.object({
-        url: z.string().url(),
+        url: z.string().refine((value) => {
+          try {
+            parseAgentUrl(value);
+            return true;
+          } catch {
+            return false;
+          }
+        }, 'Expected an HTTP or HTTPS URL without user information'),
         name: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/).optional(),
+        allowedHosts: z.array(z.string().regex(/^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]+)?$/)).optional(),
+        headers: z.record(z.string().refine(validHeaderName, 'Invalid or reserved request header'), z.string().refine(validHeaderValue, 'Invalid request header value')).optional(),
+        blockPrivateNetworks: z.boolean().optional(),
+        cardTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
+        requestTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
         auth: z
           .object({
             mode: z.enum(['none', 'bearer', 'api_key']),
             token: z.string().optional(),
-            headerName: z.string().optional(),
+            headerName: z.string().refine(validHeaderName, 'Invalid or reserved request header').optional(),
           })
           .default({ mode: 'none' }),
       }),

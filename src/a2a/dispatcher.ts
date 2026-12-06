@@ -23,12 +23,12 @@ import type {
   A2ADispatcher,
   A2ADispatchResponse,
 } from '../core/invocation-runtime.js';
-import type { AgentAuthProvider } from '../types/index.js';
-import { resolveCardUrl } from './card-url.js';
+import type { AgentAuthProvider, AgentConfig, AgentConnectionPolicy } from '../types/index.js';
+import { parseAgentUrl, resolveCardUrl } from './card-url.js';
+import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
 import { createLogger } from '../core/logger.js';
 import {
   currentInboundTrace,
-  currentOutboundTrace,
   runWithOutboundTrace,
   sanitizePropagatedMetadata,
 } from '../core/trace-context.js';
@@ -132,6 +132,7 @@ export interface DispatcherPropagation {
 }
 
 interface DispatcherOptions {
+  agents?: AgentConfig[];
   /** Trace-context forwarding and caller attribution. */
   propagation?: DispatcherPropagation;
   /** Optional cache of pre-built A2AClient instances keyed by agent URL. */
@@ -151,7 +152,8 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
   private readonly propagation: DispatcherPropagation;
 
   constructor(options: DispatcherOptions = {}) {
-    this.clientFactory = options.clientFactory ?? defaultClientFactory;
+    const agents = new Map(options.agents?.map((agent) => [agent.url, agent]));
+    this.clientFactory = options.clientFactory ?? ((url, auth) => defaultClientFactory(url, auth, agents.get(url)));
     this.propagation = options.propagation ?? {};
   }
 
@@ -375,26 +377,17 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
 async function defaultClientFactory(
   agentUrl: string,
   auth?: AgentAuthProvider,
+  policy?: AgentConnectionPolicy,
 ): Promise<A2AClient> {
-  const fetchImpl: typeof fetch = (async (input, init) => {
-    const headers = new Headers(init?.headers ?? {});
-    if (auth) {
-      const bag: Record<string, string> = {};
-      auth.applyAuth(bag);
-      for (const [k, v] of Object.entries(bag)) headers.set(k, v);
-    }
-    // Per-request trace context (set around sendMessage); clients are cached,
-    // so this is read at call time rather than at construction.
-    const trace = currentOutboundTrace();
-    if (trace && !headers.has('traceparent')) {
-      headers.set('traceparent', trace.traceparent);
-      if (trace.tracestate) headers.set('tracestate', trace.tracestate);
-    }
-    return fetch(input, { ...init, headers });
-  }) as typeof fetch;
-
-  // Probe well-known paths (or use the explicit URL if the caller supplied one).
-  const { cardText } = await resolveCardUrl(agentUrl, fetchImpl);
-  const agentCard = JSON.parse(cardText) as AgentCard;
+  const cardFetch = createAgentFetch(agentUrl, { auth, policy, kind: 'card' });
+  const { cardText, cardUrl } = await resolveCardUrl(agentUrl, cardFetch);
+  let agentCard: AgentCard;
+  try {
+    agentCard = JSON.parse(cardText) as AgentCard;
+  } catch {
+    throw new Error('Invalid agent card JSON');
+  }
+  agentCard.url = validateAgentEndpoint(agentUrl, parseAgentUrl(agentCard.url, cardUrl).href, policy).href;
+  const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'request' });
   return new A2AClient(agentCard, { fetchImpl });
 }

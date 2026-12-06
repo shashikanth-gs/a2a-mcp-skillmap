@@ -73,6 +73,7 @@ export function createBridge(
               : {}),
           },
           a.url,
+          a.headers,
         ),
       ]),
     );
