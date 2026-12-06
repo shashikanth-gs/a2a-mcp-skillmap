@@ -50,6 +50,7 @@ export interface CanonicalResult {
   taskId?: string; // present only on long-path
   taskState?: TaskState; // present only on long-path
   sessionId?: string; // stable context ID across multi-turn interactions
+  waiting?: WaitingRequest;
   artifacts: Artifact[];
   metadata: ResultMetadata;
 }
@@ -82,12 +83,32 @@ export interface CanonicalError {
 // Task Lifecycle
 // ---------------------------------------------------------------------------
 
+/** A request that paused the remote task. Authentication is handled out of band. */
+export interface WaitingRequest {
+  message?: string;
+  parts?: unknown[];
+  interactionId?: string;
+  kind?: string;
+  title?: string;
+  options?: Array<{ id: string; label?: string; kind?: string }>;
+  subject?: Record<string, unknown>;
+  risk?: string;
+  expiresAt?: string;
+}
+
 /** Lifecycle state of a long-running invocation. */
-export type TaskState = 'running' | 'completed' | 'failed' | 'cancelled';
+export type WaitingTaskState = 'input-required' | 'auth-required';
+export type TaskState = 'running' | WaitingTaskState | 'completed' | 'failed' | 'cancelled';
+
+export function isTerminalTaskState(state: TaskState): boolean {
+  return state === 'completed' || state === 'failed' || state === 'cancelled';
+}
 
 /** Valid state transitions for BridgeTask. */
 export const VALID_TRANSITIONS: Record<TaskState, TaskState[]> = {
-  running: ['completed', 'failed', 'cancelled'],
+  running: ['input-required', 'auth-required', 'completed', 'failed', 'cancelled'],
+  'input-required': ['running', 'auth-required', 'completed', 'failed', 'cancelled'],
+  'auth-required': ['running', 'input-required', 'completed', 'failed', 'cancelled'],
   completed: [],
   failed: [],
   cancelled: [],
@@ -104,6 +125,7 @@ export interface BridgeTask {
   updatedAt: number; // epoch ms
   contextId?: string; // Session context — groups related tasks
   statusMessage?: string; // Latest agent status update (e.g. "Analyzing data…")
+  waiting?: WaitingRequest;
   result?: CanonicalResult;
   error?: CanonicalError;
 }
@@ -149,6 +171,8 @@ export interface InvocationContext {
   syncBudgetMs: number;
   /** Caller-supplied session ID for multi-turn conversation continuity. */
   sessionId?: string;
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
 }
 
 /** Context passed to ResponseProjector for result shaping. */

@@ -7,6 +7,8 @@ export type {
   ResultMetadata,
   CanonicalError,
   TaskState,
+  WaitingTaskState,
+  WaitingRequest,
   BridgeTask,
   ToolDeclaration,
   ToolSource,
@@ -49,16 +51,9 @@ export {
   jsonSchemaToZod,
   SkillNormalizationError,
 } from './a2a/skill-normalizer.js';
-export type {
-  A2AInputSkill,
-  A2AAgentMeta,
-} from './a2a/skill-normalizer.js';
+export type { A2AInputSkill, A2AAgentMeta } from './a2a/skill-normalizer.js';
 
-export {
-  AgentResolver,
-  AgentResolutionError,
-  AgentCardShapeSchema,
-} from './a2a/agent-resolver.js';
+export { AgentResolver, AgentResolutionError, AgentCardShapeSchema } from './a2a/agent-resolver.js';
 export type {
   AgentCardFetcher,
   AgentResolverOptions,
@@ -73,10 +68,7 @@ export type { AgentRegistryOptions, RetryConfig } from './core/registry.js';
 export { MemoryRegistryStore } from './storage/memory-registry-store.js';
 
 // Tool naming + generation
-export {
-  DefaultToolNamingStrategy,
-  MAX_MCP_TOOL_NAME_LENGTH,
-} from './core/tool-naming.js';
+export { DefaultToolNamingStrategy, MAX_MCP_TOOL_NAME_LENGTH } from './core/tool-naming.js';
 export { ToolGenerator } from './core/tool-generator.js';
 export type { ToolGeneratorOptions } from './core/tool-generator.js';
 
@@ -122,6 +114,9 @@ export { InvocationRuntime } from './core/invocation-runtime.js';
 export type {
   A2ADispatcher,
   A2ADispatchResponse,
+  A2ADispatchTaskHandle,
+  TaskRequest,
+  TaskReply,
   InvocationOutcome,
   InvocationRuntimeOptions,
   SkillLookup,
@@ -158,10 +153,7 @@ export { resolveCardUrl, CardUrlResolutionError } from './a2a/card-url.js';
 export type { ResolvedCard } from './a2a/card-url.js';
 
 // Observability
-export {
-  createLogger,
-  withCorrelation,
-} from './core/logger.js';
+export { createLogger, withCorrelation } from './core/logger.js';
 export type { LogLevel, LoggerOptions, Logger } from './core/logger.js';
 export {
   Telemetry,
@@ -172,17 +164,10 @@ export {
   setOtelApi,
 } from './core/telemetry.js';
 export type { ClientSpan } from './core/telemetry.js';
-export type {
-  TelemetryEvent,
-  TelemetryListener,
-  OtelTracerLike,
-} from './core/telemetry.js';
+export type { TelemetryEvent, TelemetryListener, OtelTracerLike } from './core/telemetry.js';
 
 // MCP transport adapters
 export { createStdioAdapter } from './mcp/stdio-server.js';
 export type { StdioAdapter, StdioAdapterOptions } from './mcp/stdio-server.js';
-export {
-  createHttpAdapter,
-  HttpPortUnavailableError,
-} from './mcp/http-server.js';
+export { createHttpAdapter, HttpPortUnavailableError } from './mcp/http-server.js';
 export type { HttpAdapter, HttpAdapterOptions } from './mcp/http-server.js';

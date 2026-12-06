@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
 
+- **Session continuity and deferred task tracking.** Every response mode exposes the A2A context as `sessionId`. The bridge attaches delayed remote task acknowledgements and retains the final response for polling.
+- **Remote cancellation.** `task_cancel` sends A2A cancellation and reports the resulting state. Requests made before acknowledgement are retried when the remote task ID becomes known.
+
+### Added
+- **Waiting requests.** `input-required` and `auth-required` surface the original request. `task_reply` sends an explicit answer to the same input-required task; authentication takes place directly with the agent.
+- **Task retention.** Terminal tasks expire after `taskRetentionMs`, and the bridge tracks at most `maxTasks` tasks. The CLI accepts `--task-retention-ms` and `--max-tasks`.
+
 ## [0.2.1] — 2026-05-13
 
 ### Added
