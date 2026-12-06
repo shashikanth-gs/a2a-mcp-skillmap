@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { A2AClient } from '@a2a-js/sdk/client';
-import type { AgentCard, Part, Task } from '@a2a-js/sdk';
+import type { AgentCard, Part } from '@a2a-js/sdk';
 import type {
   A2ADispatcher,
   A2ADispatchResponse,
@@ -181,11 +181,14 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
   async getTask(params: TaskRequest): Promise<A2ADispatchResponse> {
     try {
       const client = await this.getClient(params.agentUrl, params.auth);
-      const task: unknown = await client.getTask({ id: params.a2aTaskId });
-      if (!task || typeof task !== 'object') {
+      const response = await client.getTask({ id: params.a2aTaskId });
+      if ('error' in response && response.error) {
+        return { kind: 'error', code: 'A2A_GET_TASK_FAILED', message: response.error.message };
+      }
+      if (!('result' in response) || !response.result) {
         return { kind: 'error', code: 'A2A_EMPTY_RESPONSE', message: 'empty tasks/get response' };
       }
-      return normalizeRemoteTask({ id: params.a2aTaskId, ...task } as Task);
+      return normalizeRemoteTask(response.result);
     } catch (err) {
       this.log.warn({ correlationId: params.correlationId }, 'A2A task lookup failed');
       return {

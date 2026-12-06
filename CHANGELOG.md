@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - HTTP binds to `127.0.0.1` by default, validates Host and Origin, and requires inbound authentication for non-loopback binds.
 
+### Tests
+- Verify task operations against the keyless wrapper, including sessions across projection modes, approval choices, remote cancellation, and expiration. Enforce statement coverage for the dispatcher and task runtime.
+
 ## [0.2.1] — 2026-05-13
 
 ### Added

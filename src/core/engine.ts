@@ -367,7 +367,14 @@ export class BridgeEngine {
       });
 
       const current = this.taskManager.getTask(task.taskId);
-      if (!current || current !== task) return current ?? task;
+      if (
+        !current ||
+        current.updatedAt !== task.updatedAt ||
+        current.state !== task.state ||
+        current.a2aTaskId !== task.a2aTaskId ||
+        current.waiting?.interactionId !== task.waiting?.interactionId
+      )
+        return current ?? task;
       // A transport error does not tell us whether the remote task settled.
       if (
         fresh.kind === 'error' &&

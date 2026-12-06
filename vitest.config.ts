@@ -11,6 +11,10 @@ export default defineConfig({
       thresholds: {
         statements: 82,
         branches: 70,
+        'src/a2a/dispatcher.ts': { statements: 85 },
+        'src/core/engine.ts': { statements: 85 },
+        'src/core/invocation-runtime.ts': { statements: 85 },
+        'src/core/task-manager.ts': { statements: 85 },
       },
     },
   },
