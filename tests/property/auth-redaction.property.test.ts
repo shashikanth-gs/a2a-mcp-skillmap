@@ -12,15 +12,8 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { redactConfig } from '../../src/config/loader.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
-import {
-  BearerAgentAuth,
-  ApiKeyAgentAuth,
-  NoopAgentAuth,
-} from '../../src/auth/outbound/index.js';
-import {
-  BearerInboundAuth,
-  ApiKeyInboundAuth,
-} from '../../src/auth/inbound/index.js';
+import { BearerAgentAuth, ApiKeyAgentAuth, NoopAgentAuth } from '../../src/auth/outbound/index.js';
+import { BearerInboundAuth, ApiKeyInboundAuth } from '../../src/auth/inbound/index.js';
 
 // Credentials must be distinguishable from the fixed redaction text. We
 // restrict to digits + special chars so `token` cannot be a substring of
@@ -103,9 +96,7 @@ describe('Property 11: Credential Redaction', () => {
   it('inbound describe() methods redact token', () => {
     // Constrain to distinctive cred characters that cannot appear in the
     // fixed description strings (`bearer`, `api_key`, `[REDACTED]`, header name).
-    const distinctCredArb = fc.stringMatching(
-      /^[0-9!@#$%^&*+=~|;,.<>?-]{4,48}$/,
-    );
+    const distinctCredArb = fc.stringMatching(/^[0-9!@#$%^&*+=~|;,.<>?-]{4,48}$/);
     fc.assert(
       fc.property(distinctCredArb, (token) => {
         const bearer = new BearerInboundAuth({ token });

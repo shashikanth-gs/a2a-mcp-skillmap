@@ -33,10 +33,8 @@ export class MemoryTaskStore implements TaskStore {
     if (!filter) return all;
     return all.filter((t) => {
       if (filter.state !== undefined && t.state !== filter.state) return false;
-      if (filter.agentUrl !== undefined && t.agentUrl !== filter.agentUrl)
-        return false;
-      if (filter.skillId !== undefined && t.skillId !== filter.skillId)
-        return false;
+      if (filter.agentUrl !== undefined && t.agentUrl !== filter.agentUrl) return false;
+      if (filter.skillId !== undefined && t.skillId !== filter.skillId) return false;
       return true;
     });
   }

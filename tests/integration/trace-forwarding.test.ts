@@ -58,7 +58,12 @@ async function startSubAgent(): Promise<{ url: string; seen: Seen[]; stop(): Pro
         JSON.stringify({
           jsonrpc: '2.0',
           id: body?.id,
-          result: { kind: 'message', messageId: 'reply', role: 'agent', parts: [{ kind: 'text', text: 'ok' }] },
+          result: {
+            kind: 'message',
+            messageId: 'reply',
+            role: 'agent',
+            parts: [{ kind: 'text', text: 'ok' }],
+          },
         }),
       );
     });
@@ -87,8 +92,12 @@ async function setup(propagation: Record<string, unknown> = {}) {
     dispatcher: new DefaultA2ADispatcher({
       propagation: {
         forwardTraceContext: config.propagation.forwardTraceContext,
-        ...(config.propagation.parentAgentId ? { parentAgentId: config.propagation.parentAgentId } : {}),
-        ...(config.propagation.propagatedMetadata ? { propagatedMetadata: config.propagation.propagatedMetadata } : {}),
+        ...(config.propagation.parentAgentId
+          ? { parentAgentId: config.propagation.parentAgentId }
+          : {}),
+        ...(config.propagation.propagatedMetadata
+          ? { propagatedMetadata: config.propagation.propagatedMetadata }
+          : {}),
       },
     }),
   });
@@ -102,9 +111,12 @@ async function setup(propagation: Record<string, unknown> = {}) {
 
 async function connect(adapter: HttpAdapter, headers?: Record<string, string>): Promise<Client> {
   const client = new Client({ name: 'test', version: '1.0.0' });
-  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${adapter.actualPort}/mcp`), {
-    ...(headers ? { requestInit: { headers } } : {}),
-  });
+  const transport = new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${adapter.actualPort}/mcp`),
+    {
+      ...(headers ? { requestInit: { headers } } : {}),
+    },
+  );
   await client.connect(transport);
   cleanups.push(() => client.close());
   return client;
@@ -120,7 +132,10 @@ async function callEcho(client: Client, meta?: Record<string, unknown>) {
 
 describe('trace-context forwarding, end to end', () => {
   it('_meta.traceparent (Copilot) reaches the sub-agent as header and message metadata', async () => {
-    const { sub, adapter } = await setup({ parentAgentId: 'orchestrator', propagatedMetadata: { tenant: 'acme' } });
+    const { sub, adapter } = await setup({
+      parentAgentId: 'orchestrator',
+      propagatedMetadata: { tenant: 'acme' },
+    });
     const client = await connect(adapter);
     const res = await callEcho(client, { traceparent: TP, tracestate: 'vendor=1' });
     expect(res.isError, JSON.stringify(res.content)).not.toBe(true);
@@ -162,7 +177,10 @@ describe('trace-context forwarding, end to end', () => {
   });
 
   it('forwardTraceContext: false drops the trace but keeps attribution', async () => {
-    const { sub, adapter } = await setup({ forwardTraceContext: false, parentAgentId: 'orchestrator' });
+    const { sub, adapter } = await setup({
+      forwardTraceContext: false,
+      parentAgentId: 'orchestrator',
+    });
     const client = await connect(adapter);
     await callEcho(client, { traceparent: TP });
     const req = sub.seen.at(-1)!;

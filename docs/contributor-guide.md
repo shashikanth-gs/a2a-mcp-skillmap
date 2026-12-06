@@ -39,6 +39,7 @@ Breaking changes: add `BREAKING CHANGE:` footer or `!` after type (`feat!:`). A 
 ## Review process
 
 Every PR requires:
+
 1. One approving review from a maintainer.
 2. Passing CI: lint + unit + property + integration + coverage gate.
 3. No unreviewed public-API changes — update `docs/api-reference.md` in the same PR.
@@ -48,7 +49,7 @@ Every PR requires:
 - Releases are cut from `main` when CI is green.
 - Semantic-Versioning is enforced by the commit log: `feat` → minor, `fix` → patch, any `!` / `BREAKING CHANGE:` → major.
 - `CHANGELOG.md` is generated from the commit log; hand-edit only for wording.
-- `npm publish` is automated via CI on release tags; local publishing is not supported.
+- Changesets prepares the version PR. After CI passes on `main`, the protected release job publishes to npm via OIDC. See the [release setup in CONTRIBUTING.md](../CONTRIBUTING.md#releases).
 
 ## Architecture pointers
 

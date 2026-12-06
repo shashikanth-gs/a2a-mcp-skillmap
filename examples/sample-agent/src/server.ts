@@ -6,15 +6,8 @@
  */
 
 import express from 'express';
-import {
-  DefaultRequestHandler,
-  InMemoryTaskStore,
-} from '@a2a-js/sdk/server';
-import {
-  agentCardHandler,
-  jsonRpcHandler,
-  UserBuilder,
-} from '@a2a-js/sdk/server/express';
+import { DefaultRequestHandler, InMemoryTaskStore } from '@a2a-js/sdk/server';
+import { agentCardHandler, jsonRpcHandler, UserBuilder } from '@a2a-js/sdk/server/express';
 import type { AgentCard } from '@a2a-js/sdk';
 import { SampleAgentExecutor } from './executor.js';
 import { SUPPORTED_COMMANDS } from './skills.js';
@@ -67,11 +60,7 @@ const AGENT_CARD: AgentCard = {
 };
 
 const executor = new SampleAgentExecutor();
-const requestHandler = new DefaultRequestHandler(
-  AGENT_CARD,
-  new InMemoryTaskStore(),
-  executor,
-);
+const requestHandler = new DefaultRequestHandler(AGENT_CARD, new InMemoryTaskStore(), executor);
 
 const app = express();
 app.use(express.json());

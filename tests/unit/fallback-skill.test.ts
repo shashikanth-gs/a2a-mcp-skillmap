@@ -7,10 +7,7 @@ import {
 } from '../../src/core/fallback-skill.js';
 import type { ResolvedAgent } from '../../src/types/index.js';
 
-function agent(
-  skills: ResolvedAgent['skills'] = [],
-  description = 'a demo agent',
-): ResolvedAgent {
+function agent(skills: ResolvedAgent['skills'] = [], description = 'a demo agent'): ResolvedAgent {
   return {
     url: 'https://a.com',
     id: 'dumb',

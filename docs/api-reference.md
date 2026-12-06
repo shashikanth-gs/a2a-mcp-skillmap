@@ -8,17 +8,17 @@ All symbols are exported from the package root: `import { X } from 'a2a-mcp-skil
 
 Constructs and wires a fully-configured bridge.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `config` | `BridgeConfig` | Validated output of `loadConfig()` or a hand-built config. |
-| `options.dispatcher` | `A2ADispatcher` | **Required.** Translates tool calls into A2A requests. Use `DefaultA2ADispatcher` for production. |
-| `options.projector` | `ResponseProjector?` | Override the default response projector. |
-| `options.namingStrategy` | `ToolNamingStrategy?` | Override the default `{agentId}__{skillId}` scheme. |
-| `options.registryStore` | `RegistryStore?` | Defaults to `MemoryRegistryStore`. |
-| `options.taskStore` | `TaskStore?` | Defaults to `MemoryTaskStore`. |
-| `options.agentResolver` | `AgentResolver?` | Override the card fetcher (useful for tests). |
-| `options.authProviders` | `Map<string, AgentAuthProvider>?` | Explicit per-agent auth; auto-built from config if omitted. |
-| `options.canceller` | `A2ACanceller?` | Forwards `task.cancel` to the remote agent. |
+| Parameter                | Type                              | Description                                                                                       |
+| ------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `config`                 | `BridgeConfig`                    | Validated output of `loadConfig()` or a hand-built config.                                        |
+| `options.dispatcher`     | `A2ADispatcher`                   | **Required.** Translates tool calls into A2A requests. Use `DefaultA2ADispatcher` for production. |
+| `options.projector`      | `ResponseProjector?`              | Override the default response projector.                                                          |
+| `options.namingStrategy` | `ToolNamingStrategy?`             | Override the default `{agentId}__{skillId}` scheme.                                               |
+| `options.registryStore`  | `RegistryStore?`                  | Defaults to `MemoryRegistryStore`.                                                                |
+| `options.taskStore`      | `TaskStore?`                      | Defaults to `MemoryTaskStore`.                                                                    |
+| `options.agentResolver`  | `AgentResolver?`                  | Override the card fetcher (useful for tests).                                                     |
+| `options.authProviders`  | `Map<string, AgentAuthProvider>?` | Explicit per-agent auth; auto-built from config if omitted.                                       |
+| `options.canceller`      | `A2ACanceller?`                   | Overrides the dispatcher’s remote cancellation for `task_cancel`.                                 |
 
 Returns a `BridgeInstance`:
 
@@ -36,11 +36,11 @@ interface BridgeInstance {
 
 Merges CLI flags → env vars → file (highest precedence first) and validates against `BridgeConfigSchema`.
 
-| Source | Key |
-|---|---|
-| CLI | `sources.cli: Partial<RawConfig>` |
-| Env | `sources.env: Record<string, string>` |
-| File | `sources.filePath: string` |
+| Source | Key                                   |
+| ------ | ------------------------------------- |
+| CLI    | `sources.cli: Partial<RawConfig>`     |
+| Env    | `sources.env: Record<string, string>` |
+| File   | `sources.filePath: string`            |
 
 Throws `ConfigLoadError` with `code` in `{CONFIG_FILE_READ_ERROR, CONFIG_FILE_PARSE_ERROR, CONFIG_VALIDATION_ERROR}` and optional `details.fields[]`.
 
@@ -62,17 +62,27 @@ Returns a deep copy of the config with credential values replaced by `[REDACTED]
 
 ```ts
 class BridgeEngine {
-  initialize(): Promise<void>;       // resolve agents, generate tools
+  initialize(): Promise<void>; // resolve agents, generate tools
   shutdown(): Promise<void>;
   listTools(): ToolDeclaration[];
-  callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    options?: { signal?: AbortSignal; onProgress?: (message: string) => void },
+  ): Promise<CallToolResult>;
 }
 ```
 
-Built-in task tools registered automatically:
-- `task.status` — poll running task state
-- `task.result` — fetch the completed result or "still running" indicator
-- `task.cancel` — cancel a running task
+The bridge registers four shared task tools. Each takes the bridge-issued `taskId`.
+
+- `task_status` returns the latest remote state.
+- `task_result` returns the artifacts, waiting request, pending status, or terminal error.
+- `task_cancel` asks the remote agent to cancel a running or waiting task and returns the observed state.
+- `task_reply` answers an `input-required` request. Supply either `message` for text or `interactionId` and `optionId` for a typed choice.
+
+A waiting result carries `taskState`, `taskId`, `sessionId`, and `waiting` in `structuredContent` and in a JSON text block. When the agent supplies structured interaction data, `waiting` includes the interaction identity, kind, options, subject, and risk. It also preserves the original status message parts. Resolve `auth-required` directly with the agent.
+
+Evicted task IDs return `TASK_EXPIRED` while their recent expiration records are retained. If all task slots are occupied by running or waiting tasks, additional asynchronous tasks return `TASK_CAPACITY_EXCEEDED`.
 
 ## A2A layer
 
@@ -107,7 +117,7 @@ new AgentRegistry({ resolver, store?, retry?, scheduler?, authProviders? })
 
 ### `DefaultA2ADispatcher`
 
-Backed by `@a2a-js/sdk`'s `A2AClient`. Caches clients by URL.
+Uses the A2A SDK 1.x `ClientFactory` for JSON-RPC and REST. It applies the configured per-agent connection policy and caches clients by URL. Card refresh invalidates the client when its advertised interface changes.
 
 ## Core components
 
@@ -135,9 +145,9 @@ Validates args against the declared Zod schema before dispatching (Property 6). 
 
 Shapes `CanonicalResult` → `CallToolResult` per `ResponseMode`:
 
-- **`artifact`** (default) — multimodal unwrapping of A2A `parts[]` into native MCP content blocks: `text` parts → text blocks; `file` parts with inline image/audio bytes → `image` / `audio` blocks; `file` parts with a URI → `resource_link` blocks; `data` parts → stringified-JSON text blocks; inline non-media files degrade to `[file: <name>]` placeholders. Parts from all artifacts are flattened in order. No `structuredContent`.
+- **`artifact`** (default) — multimodal unwrapping of A2A parts into native MCP blocks. Parts from all artifacts are flattened in order. Task and session metadata appear in `structuredContent` and in a text block.
 - **`structured`** — full canonical envelope in `structuredContent` + one short text fallback in `content`.
-- **`compact`** — one summary string ≤ 280 chars in `content`; no `structuredContent`.
+- **`compact`** — a short summary in `content` with task and session metadata in `structuredContent`.
 - **`raw`** — every artifact's `data` verbatim in both `content` text and `structuredContent.raw`. Single artifact → data as-is; multi-artifact → JSON array of datas.
 
 See the [operator guide](operator-guide.md#response-modes) for side-by-side JSON examples per mode, including a multimodal example.
@@ -158,21 +168,21 @@ Throws `HttpPortUnavailableError` (code `PORT_UNAVAILABLE`) when the requested p
 
 ### Inbound (HTTP transport)
 
-| Class | Behavior |
-|---|---|
-| `NoopInboundAuth` | Accepts every request (mode `none`). |
-| `BearerInboundAuth({ token })` | Requires `Authorization: Bearer <token>`. |
-| `ApiKeyInboundAuth({ token, headerName? })` | Requires the configured header. |
+| Class                                       | Behavior                                  |
+| ------------------------------------------- | ----------------------------------------- |
+| `NoopInboundAuth`                           | Accepts every request (mode `none`).      |
+| `BearerInboundAuth({ token })`              | Requires `Authorization: Bearer <token>`. |
+| `ApiKeyInboundAuth({ token, headerName? })` | Requires the configured header.           |
 
 `createInboundAuth(config)` throws `InboundAuthMisconfiguredError` on missing credentials.
 
 ### Outbound (to A2A agents)
 
-| Class | Behavior |
-|---|---|
-| `NoopAgentAuth` | No-op. |
-| `BearerAgentAuth(token)` | Attaches `Authorization: Bearer <token>`. |
-| `ApiKeyAgentAuth(token, headerName?)` | Attaches the configured header. |
+| Class                                 | Behavior                                  |
+| ------------------------------------- | ----------------------------------------- |
+| `NoopAgentAuth`                       | No-op.                                    |
+| `BearerAgentAuth(token)`              | Attaches `Authorization: Bearer <token>`. |
+| `ApiKeyAgentAuth(token, headerName?)` | Attaches the configured header.           |
 
 All expose `redactedDescription()` → safe log string (never leaks the token).
 
@@ -192,8 +202,10 @@ Returns a child logger that stamps every entry with the given `correlationId`.
 
 ```ts
 const tel = new Telemetry();
-const unsubscribe = tel.subscribe((event) => { /* ... */ });
-tel.emit({ kind: 'invocation.start', /* ... */ });
+const unsubscribe = tel.subscribe((event) => {
+  /* ... */
+});
+tel.emit({ kind: 'invocation.start' /* ... */ });
 ```
 
 ### `setOtelTracer(tracer)` / `withSpan(name, attrs, block)`
@@ -202,10 +214,10 @@ Optional OpenTelemetry span emission. When no tracer is registered, `withSpan` i
 
 ## Storage
 
-| Interface | Default |
-|---|---|
+| Interface       | Default                            |
+| --------------- | ---------------------------------- |
 | `RegistryStore` | `MemoryRegistryStore` (Map-backed) |
-| `TaskStore` | `MemoryTaskStore` (Map-backed) |
+| `TaskStore`     | `MemoryTaskStore` (Map-backed)     |
 
 Both support `put / get / list / delete`. `TaskStore.list(filter?)` supports filtering by `state`, `agentUrl`, and `skillId`.
 
@@ -213,22 +225,22 @@ Both support `put / get / list / delete`. `TaskStore.list(filter?)` supports fil
 
 Every surface-level error carries a `code` string you can switch on:
 
-| Code | Source |
-|---|---|
-| `CONFIG_FILE_READ_ERROR` | `ConfigLoadError` |
-| `CONFIG_FILE_PARSE_ERROR` | `ConfigLoadError` |
-| `CONFIG_VALIDATION_ERROR` | `ConfigLoadError` |
-| `AGENT_FETCH_FAILED` | `AgentResolutionError` / `AgentRegistryError` |
-| `AGENT_CARD_INVALID` | `AgentResolutionError` |
-| `AGENT_CARD_EMPTY` | `AgentResolutionError` |
-| `AGENT_UNKNOWN` | `AgentRegistryError` |
-| `SCHEMA_UNSUPPORTED` | `SkillNormalizationError` |
-| `SKILL_INVALID` | `SkillNormalizationError` |
-| `TASK_NOT_FOUND` | `TaskManagerError` |
-| `TASK_INVALID_TRANSITION` | `TaskManagerError` |
-| `TASK_ALREADY_TERMINAL` | `TaskManagerError` |
-| `AUTH_MISCONFIGURED` | `InboundAuthMisconfiguredError` / `OutboundAuthMisconfiguredError` |
-| `PORT_UNAVAILABLE` | `HttpPortUnavailableError` |
+| Code                      | Source                                                             |
+| ------------------------- | ------------------------------------------------------------------ |
+| `CONFIG_FILE_READ_ERROR`  | `ConfigLoadError`                                                  |
+| `CONFIG_FILE_PARSE_ERROR` | `ConfigLoadError`                                                  |
+| `CONFIG_VALIDATION_ERROR` | `ConfigLoadError`                                                  |
+| `AGENT_FETCH_FAILED`      | `AgentResolutionError` / `AgentRegistryError`                      |
+| `AGENT_CARD_INVALID`      | `AgentResolutionError`                                             |
+| `AGENT_CARD_EMPTY`        | `AgentResolutionError`                                             |
+| `AGENT_UNKNOWN`           | `AgentRegistryError`                                               |
+| `SCHEMA_UNSUPPORTED`      | `SkillNormalizationError`                                          |
+| `SKILL_INVALID`           | `SkillNormalizationError`                                          |
+| `TASK_NOT_FOUND`          | `TaskManagerError`                                                 |
+| `TASK_INVALID_TRANSITION` | `TaskManagerError`                                                 |
+| `TASK_ALREADY_TERMINAL`   | `TaskManagerError`                                                 |
+| `AUTH_MISCONFIGURED`      | `InboundAuthMisconfiguredError` / `OutboundAuthMisconfiguredError` |
+| `PORT_UNAVAILABLE`        | `HttpPortUnavailableError`                                         |
 
 MCP tool-call errors (returned to the client) use the same `code` values plus:
 
