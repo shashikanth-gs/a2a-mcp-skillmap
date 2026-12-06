@@ -43,14 +43,14 @@ Use `http://127.0.0.1:4003` in the client config above. Then call **`sample-agen
 
 ```mermaid
 flowchart TB
-    A["Sample agent card<br/>current_time · slow_report"]
-    B["a2a-mcp-skillmap<br/>Registers each advertised skill"]
-    C["MCP client tool list<br/>sample-agent__current_time<br/>sample-agent__slow_report"]
-    A -->|"Discover skills"| B
-    B -->|"List MCP tools"| C
+    A["Sample agent card"]
+    B["Skillmap"]
+    C["MCP client"]
+    A -->|"Discovers skill: current_time"| B
+    B -->|"Registers one MCP tool"| C
 ```
 
-An MCP call goes back through Skillmap to the agent that advertised the skill. Quick replies come back in the same call. If work outlasts the sync budget, use the returned `taskId` to check status, collect the result, or cancel. If the agent asks for input, answer on that same task using `task_reply` or MCP form elicitation. See the [task and approval flow](docs/task-workflow.md).
+The client can now call `sample-agent__current_time`. The call goes back through Skillmap to the agent that advertised the skill. Quick replies come back in the same call. If work outlasts the sync budget, use the returned `taskId` to check status, collect the result, or cancel. If the agent asks for input, answer on that same task using `task_reply` or MCP form elicitation. See the [task and approval flow](docs/task-workflow.md).
 
 ## Documentation
 
