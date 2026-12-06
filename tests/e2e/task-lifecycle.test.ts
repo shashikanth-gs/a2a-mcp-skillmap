@@ -41,14 +41,26 @@ describe('A2A task lifecycle through the built CLI', () => {
     try {
       const bridge = await startStdioBridge(wrapper.url);
       try {
-        const waiting = identity(await bridge.client.callTool({
-          name: SKILL, arguments: { message: 'approve expires' },
-        }));
+        const waiting = identity(
+          await bridge.client.callTool({
+            name: SKILL,
+            arguments: { message: 'approve expires' },
+          }),
+        );
         expect(waiting.taskState).toBe('input-required');
-        await expect.poll(
-          () => bridge.client.callTool({ name: 'task_result', arguments: { taskId: waiting.taskId } }),
-          { timeout: 5_000 },
-        ).toMatchObject({ isError: true, structuredContent: { error: { code: 'A2A_TASK_FAILED' } } });
+        await expect
+          .poll(
+            () =>
+              bridge.client.callTool({
+                name: 'task_result',
+                arguments: { taskId: waiting.taskId },
+              }),
+            { timeout: 5_000 },
+          )
+          .toMatchObject({
+            isError: true,
+            structuredContent: { error: { code: 'A2A_TASK_FAILED' } },
+          });
       } finally {
         await bridge.stop();
       }

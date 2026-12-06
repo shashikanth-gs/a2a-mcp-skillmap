@@ -480,7 +480,11 @@ export class InvocationRuntime {
     task: BridgeTask,
     reply: TaskReply,
     correlationId: string,
-    options: { syncBudgetMs?: number; signal?: AbortSignal; onProgress?: (message: string) => void } = {},
+    options: {
+      syncBudgetMs?: number;
+      signal?: AbortSignal;
+      onProgress?: (message: string) => void;
+    } = {},
   ): Promise<BridgeTask> {
     const { syncBudgetMs = 0, signal, onProgress } = options;
     signal?.throwIfAborted();
@@ -493,32 +497,44 @@ export class InvocationRuntime {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     let waitingForReply = true;
-    const pending = Promise.resolve().then(() => this.dispatcher.dispatch({
-        ...this.taskRequest(task, correlationId),
-        contextId: task.contextId,
-        skillId: task.skillId,
-        args: {},
-        reply,
-        replyInteractionId: task.waiting?.interactionId,
-        signal,
-        onAcknowledged: (response) => {
-          this.applyResponse(task, response, correlationId);
-          if (response.streaming) this.streamingTasks.add(task.taskId);
-        },
-        onProgress: onProgress ? (message) => { if (waitingForReply) onProgress(message); } : undefined,
-    })).then((response) => {
-      // Leave the waiting request available when the send failed at the RPC level.
-      if (response.kind === 'error' && !response.a2aTaskId) throw new Error(response.message);
-      return this.applyResponse(task, response, correlationId);
-    }).finally(() => {
-      this.replies.delete(task.taskId);
-      this.streamingTasks.delete(task.taskId);
-    });
+    const pending = Promise.resolve()
+      .then(() =>
+        this.dispatcher.dispatch({
+          ...this.taskRequest(task, correlationId),
+          contextId: task.contextId,
+          skillId: task.skillId,
+          args: {},
+          reply,
+          replyInteractionId: task.waiting?.interactionId,
+          signal,
+          onAcknowledged: (response) => {
+            this.applyResponse(task, response, correlationId);
+            if (response.streaming) this.streamingTasks.add(task.taskId);
+          },
+          onProgress: onProgress
+            ? (message) => {
+                if (waitingForReply) onProgress(message);
+              }
+            : undefined,
+        }),
+      )
+      .then((response) => {
+        // Leave the waiting request available when the send failed at the RPC level.
+        if (response.kind === 'error' && !response.a2aTaskId) throw new Error(response.message);
+        return this.applyResponse(task, response, correlationId);
+      })
+      .finally(() => {
+        this.replies.delete(task.taskId);
+        this.streamingTasks.delete(task.taskId);
+      });
     let timeout: NodeJS.Timeout | undefined;
     try {
       if (syncBudgetMs === 0) return await pending;
       const budget = new Promise<BridgeTask>((resolve) => {
-        timeout = setTimeout(() => resolve(this.taskManager.getTask(task.taskId) ?? task), syncBudgetMs);
+        timeout = setTimeout(
+          () => resolve(this.taskManager.getTask(task.taskId) ?? task),
+          syncBudgetMs,
+        );
       });
       return await Promise.race([pending, budget]);
     } finally {

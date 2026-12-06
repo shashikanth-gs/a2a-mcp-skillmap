@@ -10,10 +10,7 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { Writable } from 'node:stream';
 import { createLogger, withCorrelation } from '../../src/core/logger.js';
-import {
-  Telemetry,
-  type TelemetryEvent,
-} from '../../src/core/telemetry.js';
+import { Telemetry, type TelemetryEvent } from '../../src/core/telemetry.js';
 
 function capturingStream(): { stream: Writable; lines: string[] } {
   const lines: string[] = [];

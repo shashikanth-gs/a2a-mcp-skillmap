@@ -81,36 +81,22 @@ const PRIMITIVE_TYPES = new Set([
  *
  * @throws {SkillNormalizationError} on any unsupported construct.
  */
-export function jsonSchemaToZod(
-  schema: JsonSchema,
-  skillId: string,
-  path = '$',
-): ZodType {
+export function jsonSchemaToZod(schema: JsonSchema, skillId: string, path = '$'): ZodType {
   if (schema === null || typeof schema !== 'object') {
-    throw new SkillNormalizationError(
-      `Schema at ${path} must be an object`,
-      skillId,
-      path,
-    );
+    throw new SkillNormalizationError(`Schema at ${path} must be an object`, skillId, path);
   }
 
   // Enum (primitive literal enumeration) — handled before type coercion.
   if (Array.isArray(schema['enum'])) {
     const values = schema['enum'] as unknown[];
     if (values.length === 0) {
-      throw new SkillNormalizationError(
-        `enum at ${path} must be non-empty`,
-        skillId,
-        path,
-      );
+      throw new SkillNormalizationError(`enum at ${path} must be non-empty`, skillId, path);
     }
     if (!values.every((v) => typeof v === 'string')) {
       // Only string enums are first-class; mixed-type enums fall through.
-      return z.union(values.map((v) => z.literal(v as never)) as unknown as [
-        ZodType,
-        ZodType,
-        ...ZodType[],
-      ]);
+      return z.union(
+        values.map((v) => z.literal(v as never)) as unknown as [ZodType, ZodType, ...ZodType[]],
+      );
     }
     return z.enum(values as [string, ...string[]]);
   }
@@ -188,10 +174,7 @@ export function jsonSchemaToZod(
 // ---------------------------------------------------------------------------
 
 /** Convert an A2A `AgentSkill` into a canonical `ResolvedSkill`. */
-export function normalizeSkill(
-  skill: A2AInputSkill,
-  agent: A2AAgentMeta,
-): ResolvedSkill {
+export function normalizeSkill(skill: A2AInputSkill, agent: A2AAgentMeta): ResolvedSkill {
   if (typeof skill.id !== 'string' || skill.id.length === 0) {
     throw new SkillNormalizationError(
       'Skill must have a non-empty id',
@@ -267,11 +250,14 @@ export function normalizeSkills(
  */
 export function buildInputSchema(skill: ResolvedSkill): ZodType {
   const sessionField = {
-    sessionId: z.string().optional().describe(
-      'Session ID for multi-turn conversation continuity. ' +
-      'The sessionId is returned in the response of every tool call. ' +
-      'Pass it back here on subsequent calls to maintain conversation context with the agent.',
-    ),
+    sessionId: z
+      .string()
+      .optional()
+      .describe(
+        'Session ID for multi-turn conversation continuity. ' +
+          'The sessionId is returned in the response of every tool call. ' +
+          'Pass it back here on subsequent calls to maintain conversation context with the agent.',
+      ),
   };
   if (!skill.inputSchema) {
     // Text-only skills still need a `message` parameter so the MCP client

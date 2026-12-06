@@ -55,7 +55,9 @@ export function validateAgentEndpoint(
   const sameOrigin = configured.origin === url.origin;
   const allowed = policy.allowedHosts?.some((host) => host.toLowerCase() === url.host);
   if (!sameOrigin && !allowed) {
-    throw new Error(`Agent endpoint origin ${url.origin} is outside the configured origin and allowedHosts`);
+    throw new Error(
+      `Agent endpoint origin ${url.origin} is outside the configured origin and allowedHosts`,
+    );
   }
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
@@ -67,7 +69,9 @@ export function validateAgentEndpoint(
 
 function safeConnectionError(error: unknown, signal: AbortSignal): Error {
   if (signal.aborted) {
-    return new Error(signal.reason?.name === 'TimeoutError' ? 'Agent request timed out' : 'Agent request aborted');
+    return new Error(
+      signal.reason?.name === 'TimeoutError' ? 'Agent request timed out' : 'Agent request aborted',
+    );
   }
   const cause = error instanceof Error ? error.cause : undefined;
   const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
@@ -90,7 +94,8 @@ export function createAgentFetch(
     const url = typeof input === 'string' || input instanceof URL ? input.toString() : input.url;
     const initial = validateAgentEndpoint(configuredUrl, url, policy);
     const request = input instanceof Request ? input : undefined;
-    const timeoutMs = kind === 'card' ? policy?.cardTimeoutMs ?? 10_000 : policy?.requestTimeoutMs ?? 60_000;
+    const timeoutMs =
+      kind === 'card' ? (policy?.cardTimeoutMs ?? 10_000) : (policy?.requestTimeoutMs ?? 60_000);
     const deadline = AbortSignal.timeout(timeoutMs);
     const requestSignal = init?.signal ?? request?.signal;
     const signal = requestSignal ? AbortSignal.any([requestSignal, deadline]) : deadline;
@@ -104,7 +109,8 @@ export function createAgentFetch(
       const headers = new Headers(originalHeaders);
       if (!sameOrigin) {
         for (const key of [...headers.keys()]) {
-          if (!['accept', 'a2a-version', 'content-type', 'if-none-match'].includes(key)) headers.delete(key);
+          if (!['accept', 'a2a-version', 'content-type', 'if-none-match'].includes(key))
+            headers.delete(key);
         }
       }
       if (sameOrigin && auth) {

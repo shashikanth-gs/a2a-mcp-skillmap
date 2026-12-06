@@ -57,10 +57,7 @@ export class HttpPortUnavailableError extends Error {
   }
 }
 
-export function createHttpAdapter(
-  engine: BridgeEngine,
-  options: HttpAdapterOptions,
-): HttpAdapter {
+export function createHttpAdapter(engine: BridgeEngine, options: HttpAdapterOptions): HttpAdapter {
   const host = options.host ?? '127.0.0.1';
   const bindHost = host === '[::1]' ? '::1' : host;
   const loopback = LOOPBACK_HOSTS.includes(host.toLowerCase()) || host === '::1';
@@ -106,10 +103,7 @@ export function createHttpAdapter(
     app.use(async (req: Request, res: Response, next) => {
       try {
         const ok = await options.inboundAuth!.authenticate({
-          headers: req.headers as Record<
-            string,
-            string | string[] | undefined
-          >,
+          headers: req.headers as Record<string, string | string[] | undefined>,
         });
         if (!ok) {
           res.status(401).json({
@@ -139,7 +133,13 @@ export function createHttpAdapter(
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: id ? () => id : undefined,
-      ...(id ? { onsessionclosed: () => { sessions.delete(id); } } : {}),
+      ...(id
+        ? {
+            onsessionclosed: () => {
+              sessions.delete(id);
+            },
+          }
+        : {}),
     });
     return { server: sessionServer, transport, lastActivity: Date.now(), activePosts: 0 };
   }

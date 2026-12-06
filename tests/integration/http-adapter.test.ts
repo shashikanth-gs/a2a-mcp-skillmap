@@ -14,10 +14,7 @@ import { createBridge } from '../../src/core/create-bridge.js';
 import { createHttpAdapter } from '../../src/mcp/http-server.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
 import { BearerInboundAuth } from '../../src/auth/inbound/index.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 const CONFIG: BridgeConfig = {
@@ -124,9 +121,9 @@ describe('createHttpAdapter', () => {
     });
     await bridge.start();
     const adapter = createHttpAdapter(bridge.engine, { port: 0 });
-    expect(() =>
-      createHttpAdapter(bridge.engine, { port: 0, host: '0.0.0.0' }),
-    ).toThrow('requires inbound authentication');
+    expect(() => createHttpAdapter(bridge.engine, { port: 0, host: '0.0.0.0' })).toThrow(
+      'requires inbound authentication',
+    );
     await adapter.start();
     try {
       const origin = `http://127.0.0.1:${adapter.actualPort}`;

@@ -18,8 +18,8 @@ We aim to:
 The latest minor release of the current major line receives security fixes. Older majors are unsupported.
 
 | Version | Supported |
-|---|---|
-| 1.0.x | ✓ |
+| ------- | --------- |
+| 1.0.x   | ✓         |
 
 ## Scope + design
 

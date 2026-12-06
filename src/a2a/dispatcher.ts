@@ -145,7 +145,9 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
         const options = { signal: params.signal };
         const response = await client.sendMessage(request, options);
         if (params.reply && params.a2aTaskId && isDeliveryReceipt(response)) {
-          return normalizeRemoteTask(await client.getTask({ id: params.a2aTaskId, tenant: '' }, options));
+          return normalizeRemoteTask(
+            await client.getTask({ id: params.a2aTaskId, tenant: '' }, options),
+          );
         }
         return normalizeRemoteResult(response);
       });

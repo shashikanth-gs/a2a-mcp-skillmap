@@ -143,7 +143,9 @@ export class BridgeEngine {
 
   onToolsChanged(listener: () => void): () => void {
     this.toolListeners.add(listener);
-    return () => { this.toolListeners.delete(listener); };
+    return () => {
+      this.toolListeners.delete(listener);
+    };
   }
 
   private refreshTools(): void {
@@ -166,7 +168,8 @@ export class BridgeEngine {
         ? previous
         : tool;
     });
-    const changed = tools.length !== this.tools.length || tools.some((tool, index) => tool !== this.tools[index]);
+    const changed =
+      tools.length !== this.tools.length || tools.some((tool, index) => tool !== this.tools[index]);
     this.tools = tools;
     this.skillByTool = skills;
     if (!changed) return;
@@ -403,7 +406,11 @@ export class BridgeEngine {
     correlationId: string,
     signal?: AbortSignal,
   ): Promise<BridgeTask> {
-    if (!this.dispatcher.getTask || task.a2aTaskId === PENDING_TASK_ID || this.runtime.hasActiveStream(task.taskId)) {
+    if (
+      !this.dispatcher.getTask ||
+      task.a2aTaskId === PENDING_TASK_ID ||
+      this.runtime.hasActiveStream(task.taskId)
+    ) {
       return task;
     }
     try {

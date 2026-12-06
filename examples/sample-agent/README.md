@@ -6,11 +6,11 @@ A deterministic, no-LLM A2A agent you can run locally to drive the bridge end-to
 
 Three skills, each exercising a different A2A reply path:
 
-| Skill | Reply path | What it does |
-|---|---|---|
-| `current_time` | Immediate `Message` (fast path) | Returns an ISO-8601 timestamp. No Task lifecycle. |
-| `run_command` | `Task` → working → artifact → completed | Runs one of `date`, `uptime`, `whoami`, `hostname`, `pwd` via `execFile` and returns stdout. Blocking. |
-| `slow_report` | Streaming `Task` with repeated working updates | Emits intermediate progress states, then the final artifact. |
+| Skill          | Reply path                                     | What it does                                                                                           |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `current_time` | Immediate `Message` (fast path)                | Returns an ISO-8601 timestamp. No Task lifecycle.                                                      |
+| `run_command`  | `Task` → working → artifact → completed        | Runs one of `date`, `uptime`, `whoami`, `hostname`, `pwd` via `execFile` and returns stdout. Blocking. |
+| `slow_report`  | Streaming `Task` with repeated working updates | Emits intermediate progress states, then the final artifact.                                           |
 
 ### Safety
 
@@ -35,6 +35,7 @@ sample-agent listening on http://127.0.0.1:4003
 ```
 
 Environment overrides:
+
 - `PORT` (default `4003`)
 - `HOST` (default `127.0.0.1`; set to `0.0.0.0` for non-local access)
 
@@ -58,12 +59,7 @@ The bridge resolves the agent card, projects three MCP tools — `sample-agent__
     "sample-agent": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "http://127.0.0.1:4003"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "http://127.0.0.1:4003"]
     }
   }
 }

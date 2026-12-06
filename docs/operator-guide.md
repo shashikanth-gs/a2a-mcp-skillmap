@@ -45,12 +45,12 @@ When misconfigured (mode = `bearer` or `api_key` without a token), startup logs 
 
 Every invocation result is shaped through one `ResponseMode` before being handed to the MCP client. Selected via `--response-mode`, env `A2A_MCP_RESPONSE_MODE`, or `responseMode` in the config file. **Default: `artifact`.**
 
-| Mode | Best for | Multimodal? | `structuredContent`? |
-|---|---|---|---|
-| [`artifact`](#artifact-default) (default) | LLM / chat UI consumers that want the agent's content — text, images, audio, files — mapped to native MCP blocks | ✓ text, image, audio, resource_link | — |
-| [`structured`](#structured) | Clients that also need the bridge's metadata (correlation IDs, duration, task ids) | — (single text fallback) | ✓ canonical envelope |
-| [`compact`](#compact) | Bandwidth or token-budget constraints | — | — |
-| [`raw`](#raw) | Debugging, analytics, protocol-aware forwarding | — | ✓ canonical envelope + `raw` |
+| Mode                                      | Best for                                                                                                         | Multimodal?                         | `structuredContent`?         |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------- |
+| [`artifact`](#artifact-default) (default) | LLM / chat UI consumers that want the agent's content — text, images, audio, files — mapped to native MCP blocks | ✓ text, image, audio, resource_link | —                            |
+| [`structured`](#structured)               | Clients that also need the bridge's metadata (correlation IDs, duration, task ids)                               | — (single text fallback)            | ✓ canonical envelope         |
+| [`compact`](#compact)                     | Bandwidth or token-budget constraints                                                                            | —                                   | —                            |
+| [`raw`](#raw)                             | Debugging, analytics, protocol-aware forwarding                                                                  | —                                   | ✓ canonical envelope + `raw` |
 
 The examples below use the `current_time` skill from `examples/sample-agent`, which returns an A2A `Message` whose first part is a text part containing an ISO timestamp. A fifth example at the end shows multimodal payloads.
 
@@ -58,14 +58,14 @@ The examples below use the `current_time` skill from `examples/sample-agent`, wh
 
 Unwraps every artifact's `parts[]` into native MCP content blocks, one per part. Multimodal-aware:
 
-| A2A part | MCP block emitted |
-|---|---|
-| `kind: "text"` | `{ type: "text", text }` |
-| `kind: "file"` with `bytes` + `mimeType: "image/*"` | `{ type: "image", data: bytes, mimeType }` |
-| `kind: "file"` with `bytes` + `mimeType: "audio/*"` | `{ type: "audio", data: bytes, mimeType }` |
-| `kind: "file"` with `uri` | `{ type: "resource_link", uri, name, mimeType? }` |
+| A2A part                                               | MCP block emitted                                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `kind: "text"`                                         | `{ type: "text", text }`                                                                         |
+| `kind: "file"` with `bytes` + `mimeType: "image/*"`    | `{ type: "image", data: bytes, mimeType }`                                                       |
+| `kind: "file"` with `bytes` + `mimeType: "audio/*"`    | `{ type: "audio", data: bytes, mimeType }`                                                       |
+| `kind: "file"` with `uri`                              | `{ type: "resource_link", uri, name, mimeType? }`                                                |
 | `kind: "file"` with `bytes` + other mime (PDF, binary) | `{ type: "text", text: "[file: <name>]" }` — placeholder; base64 blobs intentionally not inlined |
-| `kind: "data"` | `{ type: "text", text: JSON.stringify(data) }` — nothing silently dropped |
+| `kind: "data"`                                         | `{ type: "text", text: JSON.stringify(data) }` — nothing silently dropped                        |
 
 Parts from multiple artifacts are flattened in order. Plain-string payloads pass through as a single text block. Unknown shapes fall back to JSON text.
 
@@ -73,9 +73,7 @@ Example (text part only):
 
 ```json
 {
-  "content": [
-    { "type": "text", "text": "2026-04-24T00:00:00.000Z" }
-  ]
+  "content": [{ "type": "text", "text": "2026-04-24T00:00:00.000Z" }]
 }
 ```
 
@@ -86,7 +84,12 @@ Example (multimodal — text + image bytes + pdf link + audio bytes + data):
   "content": [
     { "type": "text", "text": "Here is your chart." },
     { "type": "image", "data": "QkFTRTY0UElYRUxT", "mimeType": "image/png" },
-    { "type": "resource_link", "uri": "https://cdn.example/report.pdf", "name": "report.pdf", "mimeType": "application/pdf" },
+    {
+      "type": "resource_link",
+      "uri": "https://cdn.example/report.pdf",
+      "name": "report.pdf",
+      "mimeType": "application/pdf"
+    },
     { "type": "audio", "data": "QkFTRTY0", "mimeType": "audio/mpeg" },
     { "type": "text", "text": "{\"rows\":42}" }
   ]
@@ -137,9 +140,7 @@ One summary string, up to 280 characters, in `content`, with task and session me
 
 ```json
 {
-  "content": [
-    { "type": "text", "text": "success: 1 artifact(s) from current_time." }
-  ]
+  "content": [{ "type": "text", "text": "success: 1 artifact(s) from current_time." }]
 }
 ```
 
@@ -159,8 +160,12 @@ Every artifact's `data` field, byte-for-byte, in both the text content and `stru
   ],
   "structuredContent": {
     "status": "success",
-    "artifacts": [ /* as in structured mode */ ],
-    "metadata": { /* ... */ },
+    "artifacts": [
+      /* as in structured mode */
+    ],
+    "metadata": {
+      /* ... */
+    },
     "raw": {
       "kind": "message",
       "role": "agent",
@@ -220,10 +225,10 @@ When the bridge is the tool server of an agent (for example an `a2a-wrapper` age
 
 The context is read from the tool call, from either carrier (backends differ):
 
-| Carrier | Sent by | Transport |
-|---|---|---|
+| Carrier                                     | Sent by                           | Transport      |
+| ------------------------------------------- | --------------------------------- | -------------- |
 | `params._meta.traceparent` (+ `tracestate`) | GitHub Copilot CLI (telemetry on) | stdio and HTTP |
-| HTTP `traceparent` header | Claude Code (tracing on) | HTTP only |
+| HTTP `traceparent` header                   | Claude Code (tracing on)          | HTTP only      |
 
 `_meta` wins when both are present; a value that is not a valid W3C `traceparent` is ignored. Backends that send neither (OpenCode, Claude Code over stdio) get the previous behaviour: nothing is forwarded.
 
@@ -241,11 +246,11 @@ Caller attribution is configured, not inferred:
 }
 ```
 
-| Setting | Env | Meaning |
-|---|---|---|
-| `propagation.forwardTraceContext` | `A2A_MCP_TRACE_FORWARDING` | Forward the caller's trace (default `true`). `false` keeps attribution but sends no trace. |
-| `propagation.parentAgentId` | `A2A_MCP_PARENT_AGENT_ID` | Sent as `metadata.parent_agent_id` so the sub-agent can attribute its events to the caller. |
-| `propagation.propagatedMetadata` | — | Sent as `metadata.propagated_metadata`. Bounded (64 keys, 8 KB, key charset `[A-Za-z0-9_.-]`); values of secret-looking keys (`token`, `password`, `authorization`, ...) are replaced by `[redacted]`. |
+| Setting                           | Env                        | Meaning                                                                                                                                                                                                |
+| --------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `propagation.forwardTraceContext` | `A2A_MCP_TRACE_FORWARDING` | Forward the caller's trace (default `true`). `false` keeps attribution but sends no trace.                                                                                                             |
+| `propagation.parentAgentId`       | `A2A_MCP_PARENT_AGENT_ID`  | Sent as `metadata.parent_agent_id` so the sub-agent can attribute its events to the caller.                                                                                                            |
+| `propagation.propagatedMetadata`  | —                          | Sent as `metadata.propagated_metadata`. Bounded (64 keys, 8 KB, key charset `[A-Za-z0-9_.-]`); values of secret-looking keys (`token`, `password`, `authorization`, ...) are replaced by `[redacted]`. |
 
 Security: the context comes from whoever can call the bridge. With HTTP transport use inbound auth; the receiving agent decides how far to trust a forwarded trace (`a2a-wrapper` offers `otel.propagation.trustedPeers`).
 
@@ -318,10 +323,10 @@ The CLI handle returned by `runCli` exposes `stop()`. When running as a process:
 
 Measured on a 2022 M1 MacBook Air, stdio transport, fast-path:
 
-| Metric | Value |
-|---|---|
-| p50 invocation latency | ~2 ms |
-| p95 invocation latency | ≤ 25 ms |
-| HTTP throughput | ≥ 200 req/s (stateless) |
+| Metric                 | Value                   |
+| ---------------------- | ----------------------- |
+| p50 invocation latency | ~2 ms                   |
+| p95 invocation latency | ≤ 25 ms                 |
+| HTTP throughput        | ≥ 200 req/s (stateless) |
 
 These are the baselines the CI performance gate enforces. Production numbers depend on the A2A agent's response time, which is outside the bridge's control.

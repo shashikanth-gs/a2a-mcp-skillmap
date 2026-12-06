@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  AgentResolver,
-  AgentResolutionError,
-} from '../../src/a2a/agent-resolver.js';
+import { AgentResolver, AgentResolutionError } from '../../src/a2a/agent-resolver.js';
 import { BearerAgentAuth } from '../../src/auth/outbound/index.js';
 
 const validCard = {
@@ -91,12 +88,7 @@ describe('AgentResolver', () => {
   });
 
   it('AgentResolutionError is an Error subclass with the documented fields', () => {
-    const err = new AgentResolutionError(
-      'msg',
-      'AGENT_FETCH_FAILED',
-      'https://a.com',
-      'cause',
-    );
+    const err = new AgentResolutionError('msg', 'AGENT_FETCH_FAILED', 'https://a.com', 'cause');
     expect(err).toBeInstanceOf(Error);
     expect(err.agentUrl).toBe('https://a.com');
     expect(err.cause).toBe('cause');

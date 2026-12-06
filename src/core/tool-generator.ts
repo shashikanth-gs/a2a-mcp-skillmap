@@ -36,7 +36,8 @@ export class ToolGenerator {
     const declarations: ToolDeclaration[] = [];
 
     const ordered = [...agents].sort(
-      (left, right) => Number(right.toolPrefix !== undefined) - Number(left.toolPrefix !== undefined),
+      (left, right) =>
+        Number(right.toolPrefix !== undefined) - Number(left.toolPrefix !== undefined),
     );
     for (const agent of ordered) {
       for (const skill of agent.skills) {
@@ -57,14 +58,9 @@ export class ToolGenerator {
   // Internals
   // -------------------------------------------------------------------------
 
-  private generateOne(
-    agent: ResolvedAgent,
-    skill: ResolvedSkill,
-  ): ToolDeclaration {
+  private generateOne(agent: ResolvedAgent, skill: ResolvedSkill): ToolDeclaration {
     const primary = this.naming.deriveName(agent.toolPrefix ?? agent.id, skill.id);
-    const name = this.sourceByName.has(primary)
-      ? this.deriveNamespacedName(agent, skill)
-      : primary;
+    const name = this.sourceByName.has(primary) ? this.deriveNamespacedName(agent, skill) : primary;
 
     const source: ToolSource = {
       agentUrl: agent.url,
@@ -80,10 +76,7 @@ export class ToolGenerator {
     };
   }
 
-  private deriveNamespacedName(
-    agent: ResolvedAgent,
-    skill: ResolvedSkill,
-  ): string {
+  private deriveNamespacedName(agent: ResolvedAgent, skill: ResolvedSkill): string {
     // Default strategy exposes a namespaced method; custom strategies can
     // override `deriveName` to include namespacing themselves.
     const prefix = agent.toolPrefix ?? agent.id;

@@ -11,11 +11,7 @@ import fc from 'fast-check';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  BridgeConfigSchema,
-  parseConfig,
-  prettyPrintConfig,
-} from '../../src/config/schema.js';
+import { BridgeConfigSchema, parseConfig, prettyPrintConfig } from '../../src/config/schema.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 import { loadConfig } from '../../src/config/loader.js';
 import type { RawConfig } from '../../src/config/loader.js';
@@ -61,14 +57,9 @@ const retryArb = fc.record({
 });
 
 const loggingArb = fc.record({
-  level: fc.constantFrom(
-    'trace',
-    'debug',
-    'info',
-    'warn',
-    'error',
-    'fatal',
-  ) as fc.Arbitrary<'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'>,
+  level: fc.constantFrom('trace', 'debug', 'info', 'warn', 'error', 'fatal') as fc.Arbitrary<
+    'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
+  >,
 });
 
 const inboundAuthArb = fc.oneof(
@@ -90,16 +81,11 @@ const httpArb = fc.record({
 const bridgeConfigArb: fc.Arbitrary<BridgeConfig> = fc
   .record({
     agents: fc.array(agentEntryArb, { minLength: 1, maxLength: 5 }),
-    transport: fc.constantFrom('stdio', 'http') as fc.Arbitrary<
-      'stdio' | 'http'
-    >,
+    transport: fc.constantFrom('stdio', 'http') as fc.Arbitrary<'stdio' | 'http'>,
     http: httpArb,
-    responseMode: fc.constantFrom(
-      'structured',
-      'compact',
-      'artifact',
-      'raw',
-    ) as fc.Arbitrary<'structured' | 'compact' | 'artifact' | 'raw'>,
+    responseMode: fc.constantFrom('structured', 'compact', 'artifact', 'raw') as fc.Arbitrary<
+      'structured' | 'compact' | 'artifact' | 'raw'
+    >,
     syncBudgetMs: fc.integer({ min: 0, max: 600_000 }),
     taskRetentionMs: fc.integer({ min: 0, max: 86_400_000 }),
     retry: retryArb,
@@ -166,33 +152,30 @@ function writeFileConfig(data: unknown): string {
 describe('Property 16: Config Precedence', () => {
   it('CLI > env > file for responseMode when all three supply distinct values', () => {
     fc.assert(
-      fc.property(
-        threeDistinct(['structured', 'compact', 'raw'] as const),
-        (modes) => {
-          const fileMode = modes[0];
-          const envMode = modes[1];
-          const cliMode = modes[2];
+      fc.property(threeDistinct(['structured', 'compact', 'raw'] as const), (modes) => {
+        const fileMode = modes[0];
+        const envMode = modes[1];
+        const cliMode = modes[2];
 
-          const filePath = writeFileConfig({
-            agents: [{ url: 'https://file.example.com' }],
-            responseMode: fileMode,
-          });
-          const env = { A2A_MCP_RESPONSE_MODE: envMode };
-          const cli: Partial<RawConfig> = { responseMode: cliMode };
+        const filePath = writeFileConfig({
+          agents: [{ url: 'https://file.example.com' }],
+          responseMode: fileMode,
+        });
+        const env = { A2A_MCP_RESPONSE_MODE: envMode };
+        const cli: Partial<RawConfig> = { responseMode: cliMode };
 
-          // All three present → CLI wins.
-          const all = loadConfig({ filePath, env, cli });
-          expect(all.responseMode).toBe(cliMode);
+        // All three present → CLI wins.
+        const all = loadConfig({ filePath, env, cli });
+        expect(all.responseMode).toBe(cliMode);
 
-          // CLI absent → env wins.
-          const envOverFile = loadConfig({ filePath, env });
-          expect(envOverFile.responseMode).toBe(envMode);
+        // CLI absent → env wins.
+        const envOverFile = loadConfig({ filePath, env });
+        expect(envOverFile.responseMode).toBe(envMode);
 
-          // CLI and env absent → file wins.
-          const fileOnly = loadConfig({ filePath });
-          expect(fileOnly.responseMode).toBe(fileMode);
-        },
-      ),
+        // CLI and env absent → file wins.
+        const fileOnly = loadConfig({ filePath });
+        expect(fileOnly.responseMode).toBe(fileMode);
+      }),
       { numRuns: 100 },
     );
   });
@@ -213,9 +196,7 @@ describe('Property 16: Config Precedence', () => {
           const env = { A2A_MCP_SYNC_BUDGET_MS: String(envBudget) };
           const cli: Partial<RawConfig> = { syncBudgetMs: cliBudget };
 
-          expect(loadConfig({ filePath, env, cli }).syncBudgetMs).toBe(
-            cliBudget,
-          );
+          expect(loadConfig({ filePath, env, cli }).syncBudgetMs).toBe(cliBudget);
           expect(loadConfig({ filePath, env }).syncBudgetMs).toBe(envBudget);
           expect(loadConfig({ filePath }).syncBudgetMs).toBe(fileBudget);
         },
@@ -227,14 +208,7 @@ describe('Property 16: Config Precedence', () => {
   it('CLI > env > file for logging.level when all three supply distinct values', () => {
     fc.assert(
       fc.property(
-        threeDistinct([
-          'trace',
-          'debug',
-          'info',
-          'warn',
-          'error',
-          'fatal',
-        ] as const),
+        threeDistinct(['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const),
         (levels) => {
           const fileLevel = levels[0];
           const envLevel = levels[1];
@@ -247,9 +221,7 @@ describe('Property 16: Config Precedence', () => {
           const env = { A2A_MCP_LOG_LEVEL: envLevel };
           const cli: Partial<RawConfig> = { logging: { level: cliLevel } };
 
-          expect(loadConfig({ filePath, env, cli }).logging.level).toBe(
-            cliLevel,
-          );
+          expect(loadConfig({ filePath, env, cli }).logging.level).toBe(cliLevel);
           expect(loadConfig({ filePath, env }).logging.level).toBe(envLevel);
           expect(loadConfig({ filePath }).logging.level).toBe(fileLevel);
         },

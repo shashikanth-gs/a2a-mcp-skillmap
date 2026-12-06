@@ -74,20 +74,34 @@ export function registerBridgeTools(
           meta: extra?._meta as Record<string, unknown> | undefined,
           headers: extra?.requestInfo?.headers,
         });
-        const progressToken = (extra?._meta as { progressToken?: unknown } | undefined)?.progressToken;
+        const progressToken = (extra?._meta as { progressToken?: unknown } | undefined)
+          ?.progressToken;
         let progress = 0;
-        const onProgress = typeof progressToken === 'number' || typeof progressToken === 'string'
-          ? (message: string) => {
-              void extra?.sendNotification?.({
-                method: 'notifications/progress',
-                params: { progressToken, progress: ++progress, message },
-              }).catch(() => {});
-            }
-          : undefined;
+        const onProgress =
+          typeof progressToken === 'number' || typeof progressToken === 'string'
+            ? (message: string) => {
+                void extra
+                  ?.sendNotification?.({
+                    method: 'notifications/progress',
+                    params: { progressToken, progress: ++progress, message },
+                  })
+                  .catch(() => {});
+              }
+            : undefined;
         return runWithInboundTrace(trace, async () => {
-          const result = await engine.callTool(decl.name, record, { signal: extra?.signal, onProgress });
+          const result = await engine.callTool(decl.name, record, {
+            signal: extra?.signal,
+            onProgress,
+          });
           if (options.elicitation && extra?.requestId !== undefined) {
-            return elicitTaskInput(server, engine, result, extra.requestId, extra.signal, onProgress);
+            return elicitTaskInput(
+              server,
+              engine,
+              result,
+              extra.requestId,
+              extra.signal,
+              onProgress,
+            );
           }
           return result;
         });

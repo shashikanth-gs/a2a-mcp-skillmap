@@ -99,10 +99,7 @@ export function createAgentAuth(
   };
 }
 
-function createCredentialAuth(
-  config: AgentAuthConfig,
-  agentUrl: string,
-): AgentAuthProvider {
+function createCredentialAuth(config: AgentAuthConfig, agentUrl: string): AgentAuthProvider {
   switch (config.mode) {
     case 'none':
       return new NoopAgentAuth();

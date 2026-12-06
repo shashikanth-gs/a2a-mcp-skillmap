@@ -8,22 +8,12 @@
   "mcpServers": {
     "a2a-via-skillmap": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
     },
 
     "a2a-with-config": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--config",
-        "/absolute/path/to/bridge.json"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--config", "/absolute/path/to/bridge.json"]
     },
 
     "a2a-with-env-auth": {

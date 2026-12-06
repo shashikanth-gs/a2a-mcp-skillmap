@@ -5,7 +5,9 @@ import { createAgentAuth } from '../../src/auth/outbound/index.js';
 const origin = 'https://agents.example.com';
 const endpoint = 'https://delegate.example.com/a2a';
 const policy = { allowedHosts: ['delegate.example.com'] };
-const auth = createAgentAuth({ mode: 'bearer', token: 'fixture' }, origin, { 'X-Tenant': 'fixture' });
+const auth = createAgentAuth({ mode: 'bearer', token: 'fixture' }, origin, {
+  'X-Tenant': 'fixture',
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -26,28 +28,36 @@ describe('agent connection policy', () => {
   });
 
   it('follows an allowed card redirect under the destination policy', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch')
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: endpoint } }))
       .mockResolvedValueOnce(new Response('{}'));
     const cardFetch = createAgentFetch(origin, { auth, policy, kind: 'card' });
     await cardFetch(origin + '/agent.json', { headers: { Accept: 'application/json' } });
     expect(fetch.mock.calls[1]?.[0]).toBe(endpoint);
-    expect([...new Headers(fetch.mock.calls[1]?.[1]?.headers)]).toEqual([['accept', 'application/json']]);
+    expect([...new Headers(fetch.mock.calls[1]?.[1]?.headers)]).toEqual([
+      ['accept', 'application/json'],
+    ]);
   });
 
   it('uses exact origins by default and honors the optional public network policy', () => {
     expect(validateAgentEndpoint(origin, origin + '/rpc').origin).toBe(origin);
     expect(() => validateAgentEndpoint(origin, endpoint)).toThrow('outside the configured origin');
-    expect(() => validateAgentEndpoint('http://127.0.0.1', 'http://127.0.0.1/rpc', {
-      blockPrivateNetworks: true,
-    })).toThrow('Private agent network addresses are disabled');
+    expect(() =>
+      validateAgentEndpoint('http://127.0.0.1', 'http://127.0.0.1/rpc', {
+        blockPrivateNetworks: true,
+      }),
+    ).toThrow('Private agent network addresses are disabled');
   });
 
   it('enforces the card deadline', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
-      }),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+            once: true,
+          });
+        }),
     );
     const cardFetch = createAgentFetch(origin, { policy: { cardTimeoutMs: 10 }, kind: 'card' });
     await expect(cardFetch(origin)).rejects.toThrow('Agent request timed out');

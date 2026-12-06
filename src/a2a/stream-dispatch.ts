@@ -77,7 +77,8 @@ export async function dispatchStreaming(
         resumeId = task.id;
         const current = normalizeRemoteTask(task);
         if (params.reply && current.kind === 'task-handle' && current.state === 'input-required') {
-          const oldInteractionId = params.replyInteractionId ??
+          const oldInteractionId =
+            params.replyInteractionId ??
             ('interactionId' in params.reply ? params.reply.interactionId : undefined);
           const original = oldInteractionId
             ? current.waiting?.interactionId === oldInteractionId
@@ -88,7 +89,10 @@ export async function dispatchStreaming(
         if (current.kind !== 'task-handle' || current.state) {
           // A continuation or resumed stream can end without replaying the
           // final artifacts. Read the authoritative task in that case.
-          if (current.kind === 'final' && (params.reply || attempt > 0 || task.artifacts.length === 0)) {
+          if (
+            current.kind === 'final' &&
+            (params.reply || attempt > 0 || task.artifacts.length === 0)
+          ) {
             try {
               const latest = normalizeRemoteTask(
                 await client.getTask({ id: task.id, tenant: '' }, options),
@@ -122,9 +126,7 @@ export async function dispatchStreaming(
     }
     if (attempt === maxReconnects) {
       try {
-        return normalizeRemoteTask(
-          await client.getTask({ id: resumeId, tenant: '' }, options),
-        );
+        return normalizeRemoteTask(await client.getTask({ id: resumeId, tenant: '' }, options));
       } catch (error) {
         params.signal?.throwIfAborted();
         if (!handle) throw error;

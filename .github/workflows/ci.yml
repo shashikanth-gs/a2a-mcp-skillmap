@@ -33,6 +33,9 @@ jobs:
       - name: Lint (eslint + tsc --noEmit)
         run: npm run lint
 
+      - name: Check formatting
+        run: npm run format:check
+
       - name: Run unit + property + integration tests with coverage
         run: npm run test:coverage
 

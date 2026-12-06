@@ -157,13 +157,18 @@ describe('A2A task operations', () => {
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.getTask(params)).resolves.toMatchObject({
       state: 'auth-required',
-      waiting: { message: 'Sign in to the agent', parts: [{ kind: 'text', text: 'Sign in to the agent' }] },
+      waiting: {
+        message: 'Sign in to the agent',
+        parts: [{ kind: 'text', text: 'Sign in to the agent' }],
+      },
     });
   });
 
   it('distinguishes task lookup failures from remote task results', async () => {
     const client = {
-      getTask: async () => { throw new Error('not available yet'); },
+      getTask: async () => {
+        throw new Error('not available yet');
+      },
     } as unknown as Client;
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.getTask(params)).resolves.toMatchObject({
@@ -174,12 +179,15 @@ describe('A2A task operations', () => {
 
   it('reports remote completion if cancellation loses the race', async () => {
     const client = {
-      cancelTask: async () => { throw new Error('already terminal'); },
-      getTask: async () => Task.fromJSON({
-        id: 'remote',
-        contextId: 'session',
-        status: { state: 'TASK_STATE_COMPLETED' },
-      }),
+      cancelTask: async () => {
+        throw new Error('already terminal');
+      },
+      getTask: async () =>
+        Task.fromJSON({
+          id: 'remote',
+          contextId: 'session',
+          status: { state: 'TASK_STATE_COMPLETED' },
+        }),
     } as unknown as Client;
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.cancelTask(params)).resolves.toMatchObject({
@@ -201,12 +209,15 @@ describe('A2A task operations', () => {
       contextId: task.contextId,
       reply,
     });
-    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
-      message: expect.objectContaining({
-        parts: [expect.objectContaining({ content: { $case: 'data', value: reply } })],
-        contextId: 'session',
-        taskId: 'remote',
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          parts: [expect.objectContaining({ content: { $case: 'data', value: reply } })],
+          contextId: 'session',
+          taskId: 'remote',
+        }),
       }),
-    }), expect.any(Object));
+      expect.any(Object),
+    );
   });
 });

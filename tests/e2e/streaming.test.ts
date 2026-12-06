@@ -19,7 +19,11 @@ describe('A2A streaming against the real wrapper', () => {
           const started = await bridge.client.callTool(
             { name: skill, arguments: { message: 'slow task' } },
             undefined,
-            { onprogress: ({ message }) => { if (message) messages.push(message); } },
+            {
+              onprogress: ({ message }) => {
+                if (message) messages.push(message);
+              },
+            },
           );
           expect(started.structuredContent).toMatchObject({ taskState: 'running' });
           expect(messages.some((message) => message.startsWith('step '))).toBe(true);
@@ -63,16 +67,22 @@ describe('A2A streaming against the real wrapper', () => {
       const bridge = await startStdioBridge(wrapper.url, { args: ['--sync-budget-ms', '150'] });
       try {
         const started = await bridge.client.callTool({
-          name: skill, arguments: { message: 'slow explicit cancel' },
+          name: skill,
+          arguments: { message: 'slow explicit cancel' },
         });
         const taskId = started.structuredContent?.taskId;
         expect(taskId).toBeTypeOf('string');
-        await expect.poll(() => wrapper.events).toContainEqual(expect.objectContaining({ type: 'run' }));
+        await expect
+          .poll(() => wrapper.events)
+          .toContainEqual(expect.objectContaining({ type: 'run' }));
         const cancelled = await bridge.client.callTool({
-          name: 'task_cancel', arguments: { taskId },
+          name: 'task_cancel',
+          arguments: { taskId },
         });
         expect(cancelled.structuredContent?.taskState).toBe('cancelled');
-        await expect.poll(() => wrapper.events).toContainEqual(expect.objectContaining({ type: 'aborted' }));
+        await expect
+          .poll(() => wrapper.events)
+          .toContainEqual(expect.objectContaining({ type: 'aborted' }));
       } finally {
         await bridge.stop();
       }

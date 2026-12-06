@@ -39,6 +39,7 @@ Breaking changes: add `BREAKING CHANGE:` footer or `!` after type (`feat!:`). A 
 ## Review process
 
 Every PR requires:
+
 1. One approving review from a maintainer.
 2. Passing CI: lint + unit + property + integration + coverage gate.
 3. No unreviewed public-API changes — update `docs/api-reference.md` in the same PR.

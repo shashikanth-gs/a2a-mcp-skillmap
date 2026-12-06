@@ -319,20 +319,20 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   return clone;
 }
 
-function resolveConfigEnv(
-  input: unknown,
-  env: Record<string, string | undefined>,
-): unknown {
+function resolveConfigEnv(input: unknown, env: Record<string, string | undefined>): unknown {
   if (typeof input === 'string') {
-    return input.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_match, name: string, fallback?: string) => {
-      const value = Object.hasOwn(env, name) ? env[name] : undefined;
-      if (fallback !== undefined) return value || fallback;
-      if (value !== undefined) return value;
-      throw new ConfigLoadError(
-        `Required environment variable ${name} is unset`,
-        'CONFIG_ENV_MISSING',
-      );
-    });
+    return input.replace(
+      /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
+      (_match, name: string, fallback?: string) => {
+        const value = Object.hasOwn(env, name) ? env[name] : undefined;
+        if (fallback !== undefined) return value || fallback;
+        if (value !== undefined) return value;
+        throw new ConfigLoadError(
+          `Required environment variable ${name} is unset`,
+          'CONFIG_ENV_MISSING',
+        );
+      },
+    );
   }
   if (Array.isArray(input)) return input.map((entry) => resolveConfigEnv(entry, env));
   if (input && typeof input === 'object') {
@@ -378,9 +378,10 @@ export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
     if (err instanceof ZodError) {
       const fields = err.issues.map((issue) => ({
         path: issue.path.join('.'),
-        message: String(issue.code) === 'invalid_enum_value' || String(issue.code) === 'invalid_value'
-          ? 'Unsupported value'
-          : issue.message,
+        message:
+          String(issue.code) === 'invalid_enum_value' || String(issue.code) === 'invalid_value'
+            ? 'Unsupported value'
+            : issue.message,
       }));
       throw new ConfigLoadError(
         `Configuration validation failed: ${fields.map((f) => `${f.path}: ${f.message}`).join('; ')}`,

@@ -10,13 +10,7 @@
 
 import pino, { type Logger } from 'pino';
 
-export type LogLevel =
-  | 'trace'
-  | 'debug'
-  | 'info'
-  | 'warn'
-  | 'error'
-  | 'fatal';
+export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
 export interface LoggerOptions {
   level?: LogLevel;
@@ -54,10 +48,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 }
 
 /** Create a child logger bound to a correlation ID for a single invocation. */
-export function withCorrelation(
-  logger: Logger,
-  correlationId: string,
-): Logger {
+export function withCorrelation(logger: Logger, correlationId: string): Logger {
   return logger.child({ correlationId });
 }
 

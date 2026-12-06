@@ -17,7 +17,10 @@ const waitingResult = z.object({
     risk: z.string().optional(),
     subject: z.record(z.string(), z.unknown()).optional(),
     expiresAt: z.string().optional(),
-    options: z.array(z.object({ id: z.string(), label: z.string().optional() })).max(64).optional(),
+    options: z
+      .array(z.object({ id: z.string(), label: z.string().optional() }))
+      .max(64)
+      .optional(),
   }),
 });
 
@@ -53,7 +56,10 @@ export async function elicitTaskInput(
     waiting.title ?? waiting.message ?? 'The agent requests input to continue.',
     waiting.subject && `Subject: ${JSON.stringify(waiting.subject).slice(0, 2_000)}`,
     waiting.risk && `Risk: ${waiting.risk}`,
-  ].filter(Boolean).join('\n').slice(0, 4_000);
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 4_000);
   const params: ElicitRequestFormParams = {
     mode: 'form',
     message,
@@ -97,7 +103,12 @@ export async function elicitTaskInput(
         );
     const answer = await response.catch(() => undefined);
     const value = answer?.content?.[field];
-    if (answer?.action !== 'accept' || typeof value !== 'string' || !value.trim() || signal?.aborted) {
+    if (
+      answer?.action !== 'accept' ||
+      typeof value !== 'string' ||
+      !value.trim() ||
+      signal?.aborted
+    ) {
       return result;
     }
     if (isChoice && !options.some(({ id }) => value === id)) return result;

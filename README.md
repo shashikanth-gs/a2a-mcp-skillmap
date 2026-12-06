@@ -25,13 +25,13 @@ npx a2a-mcp-skillmap --a2a-url https://agent.example.com
 
 ## Why this bridge
 
-| | |
-|---|---|
+|                                       |                                                                                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **One tool per skill, not per agent** | Each A2A skill becomes its own MCP tool — `research-agent__search`, `research-agent__summarize`. LLMs pick the right one like any other typed function; no fuzzy "agent-of-many-things" wrapper. |
-| **Native content blocks** | The default `artifact` mode converts text, images, audio, and file links to MCP content blocks and includes conversation metadata. |
-| **Task lifecycle** | Calls exceeding the sync budget return a `taskId`. Use `task_status` and `task_result` for updates, `task_cancel` to request remote cancellation, and `task_reply` to answer waiting requests. |
-| **Stable tool names** | Configure a unique `agents[].name` for the `{name}__{skillId}` prefix. When omitted, the agent card name supplies the prefix. Long names and collisions use a deterministic hash. |
-| **Pluggable where it matters** | Response projector, tool-naming strategy, storage backends, and auth providers are all swappable interfaces with sensible defaults. |
+| **Native content blocks**             | The default `artifact` mode converts text, images, audio, and file links to MCP content blocks and includes conversation metadata.                                                               |
+| **Task lifecycle**                    | Calls exceeding the sync budget return a `taskId`. Use `task_status` and `task_result` for updates, `task_cancel` to request remote cancellation, and `task_reply` to answer waiting requests.   |
+| **Stable tool names**                 | Configure a unique `agents[].name` for the `{name}__{skillId}` prefix. When omitted, the agent card name supplies the prefix. Long names and collisions use a deterministic hash.                |
+| **Pluggable where it matters**        | Response projector, tool-naming strategy, storage backends, and auth providers are all swappable interfaces with sensible defaults.                                                              |
 
 ---
 
@@ -128,12 +128,7 @@ Add the bridge to your workspace MCP config at `.vscode/mcp.json` (or `.kiro/set
   "mcpServers": {
     "research-agent": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://research-agent.example.com"]
     }
   }
 }
@@ -163,12 +158,7 @@ Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_
   "mcpServers": {
     "research-agent": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://research-agent.example.com"]
     }
   }
 }
@@ -185,12 +175,7 @@ Add to your Cursor MCP config at `.cursor/mcp.json` in your project root:
   "mcpServers": {
     "research-agent": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://research-agent.example.com"]
     }
   }
 }
@@ -256,6 +241,7 @@ npx a2a-mcp-skillmap --a2a-url https://agent.example.com --sync-budget-ms 10000
 ```
 
 When the budget expires:
+
 1. The bridge immediately returns a `taskId` to the MCP client.
 2. The A2A dispatch continues in the background.
 3. The LLM can poll via `task_result` or `task_status` — both actively re-query the remote agent and wait briefly before responding, so the LLM doesn't hammer the tool in a tight loop.
@@ -276,13 +262,13 @@ When the budget expires:
 
 ## Compatibility
 
-| Component | Support |
-| --- | --- |
-| A2A | 1.0 and 0.3 agent cards and operations via `@a2a-js/sdk` 1.3.0 |
-| A2A transports | JSON-RPC and HTTP+JSON (REST). SSE for agents advertising streaming |
-| MCP | Stdio and Streamable HTTP via `@modelcontextprotocol/sdk` 1.32.2 |
-| Node.js | ESM on Node.js 20 or newer. CI covers Node 20 and 22 |
-| a2a-wrapper | CI exercises `@a2a-wrapper/core` 3.1.0. A weekly workflow checks the latest wrapper |
+| Component      | Support                                                                             |
+| -------------- | ----------------------------------------------------------------------------------- |
+| A2A            | 1.0 and 0.3 agent cards and operations via `@a2a-js/sdk` 1.3.0                      |
+| A2A transports | JSON-RPC and HTTP+JSON (REST). SSE for agents advertising streaming                 |
+| MCP            | Stdio and Streamable HTTP via `@modelcontextprotocol/sdk` 1.32.2                    |
+| Node.js        | ESM on Node.js 20 or newer. CI covers Node 20 and 22                                |
+| a2a-wrapper    | CI exercises `@a2a-wrapper/core` 3.1.0. A weekly workflow checks the latest wrapper |
 
 ## Stability
 

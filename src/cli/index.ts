@@ -55,7 +55,11 @@ export function buildProgram(): Command {
     )
     .option('--config <path>', 'Path to JSON configuration file')
     .option('--require-all', 'Exit if any configured agent is unavailable')
-    .option('--card-refresh-ms <ms>', 'Interval for refreshing available agents (0 disables)', Number)
+    .option(
+      '--card-refresh-ms <ms>',
+      'Interval for refreshing available agents (0 disables)',
+      Number,
+    )
     .option(
       '--sync-budget-ms <ms>',
       'Max milliseconds to wait for an A2A response before switching to async task polling (0 = no limit)',
