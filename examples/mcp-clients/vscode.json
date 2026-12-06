@@ -5,23 +5,13 @@
     "a2a-skillmap": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
     },
 
     "a2a-skillmap-config": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--config",
-        "${workspaceFolder}/bridge.json"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--config", "${workspaceFolder}/bridge.json"]
     }
   }
 }

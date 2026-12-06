@@ -11,14 +11,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-  resolveCardUrl,
-  CardUrlResolutionError,
-} from '../../src/a2a/card-url.js';
+import { resolveCardUrl, CardUrlResolutionError } from '../../src/a2a/card-url.js';
 
-function stubFetch(
-  responses: Record<string, { status: number; body?: string }>,
-): typeof fetch {
+function stubFetch(responses: Record<string, { status: number; body?: string }>): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0]) => {
     const url = typeof input === 'string' ? input : input.toString();
     const r = responses[url];
@@ -70,20 +65,14 @@ describe('resolveCardUrl', () => {
   it('handles trailing slashes in the base URL', async () => {
     const base = 'http://localhost:4003/';
     const primary = 'http://localhost:4003/.well-known/agent-card.json';
-    const out = await resolveCardUrl(
-      base,
-      stubFetch({ [primary]: { status: 200, body: '{}' } }),
-    );
+    const out = await resolveCardUrl(base, stubFetch({ [primary]: { status: 200, body: '{}' } }));
     expect(out.cardUrl).toBe(primary);
   });
 
   it('preserves a non-root base path', async () => {
     const base = 'https://agent.example.com/api/v1';
     const primary = 'https://agent.example.com/api/v1/.well-known/agent-card.json';
-    const out = await resolveCardUrl(
-      base,
-      stubFetch({ [primary]: { status: 200, body: '{}' } }),
-    );
+    const out = await resolveCardUrl(base, stubFetch({ [primary]: { status: 200, body: '{}' } }));
     expect(out.cardUrl).toBe(primary);
   });
 

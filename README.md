@@ -1,282 +1,73 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
-    <img alt="a2a-mcp-skillmap — turn any A2A agent into an MCP tool server" src="docs/assets/banner-light.svg" width="100%">
-  </picture>
-</p>
-
 # a2a-mcp-skillmap
+
+**Turn each skill on an A2A agent into a tool your MCP client can call.**
+
+Skillmap reads the Agent Card, registers a tool per skill, and sends calls back to the agent. Long-running work can report progress, pause for input, or be cancelled.
 
 [![CI](https://github.com/shashikanth-gs/a2a-mcp-skillmap/actions/workflows/ci.yml/badge.svg)](https://github.com/shashikanth-gs/a2a-mcp-skillmap/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/a2a-mcp-skillmap.svg)](https://www.npmjs.com/package/a2a-mcp-skillmap)
-[![node](https://img.shields.io/node/v/a2a-mcp-skillmap.svg)](https://nodejs.org)
-[![license](https://img.shields.io/github/license/shashikanth-gs/a2a-mcp-skillmap.svg)](LICENSE)
 
-**Turn any A2A agent into a first-class MCP tool server — with zero glue code.**
+[Quickstart](#quickstart) · [Local demo](#try-it-with-the-sample-agent) · [Docs](docs/README.md) · [Upgrade to 1.0](docs/migration-1.0.md)
 
-Point it at one or more [A2A](https://a2aproject.org) agent URLs and it resolves their skill cards, projects every skill as an [MCP](https://modelcontextprotocol.io) tool, and serves the result over stdio or HTTP. Your MCP client sees ordinary tools; the bridge handles everything behind the scenes — validation, task lifecycle, auth, response shaping.
-
-```bash
-npx a2a-mcp-skillmap --a2a-url https://agent.example.com
-```
-
-That's it. No schemas to hand-map, no wrappers to write, no protocol translation to maintain.
-
----
-
-## Why this bridge
-
-| | |
-|---|---|
-| **One tool per skill, not per agent** | Each A2A skill becomes its own MCP tool — `research-agent__search`, `research-agent__summarize`. LLMs pick the right one like any other typed function; no fuzzy "agent-of-many-things" wrapper. |
-| **Token-optimized responses** | The default `artifact` mode strips the A2A envelope and emits only the content — native MCP blocks for text, image, audio, and file. Every token saved is a token the LLM spends on reasoning. |
-| **Sync-fast, async-safe** | Replies within the configured sync budget (default 30 s, tunable via `--sync-budget-ms`) come back inline; anything slower returns a `taskId` and three built-in polling tools — `task_status`, `task_result`, `task_cancel` — that actively re-query the agent before responding. No streaming wiring, no hanging calls. |
-| **Dynamic, not declarative** | Skills added, renamed, or re-typed on the A2A side are picked up on the next refresh. No PR to this project, no hand-written adapter. |
-| **Deterministic by design** | Same agent card in → same MCP tools out. Tool names are pure functions of `(agentId, skillId)`, so client tool-caches stay valid across restarts and deployments. |
-| **Pluggable where it matters** | Response projector, tool-naming strategy, storage backends, and auth providers are all swappable interfaces with sensible defaults. |
-| **SDK-first** | Built on the official `@modelcontextprotocol/sdk` and `@a2a-js/sdk` — no hand-rolled JSON-RPC framing. Upstream protocol improvements land here automatically. |
-
----
-
-## What you get out of the box
-
-- **Two transports**, same engine: stdio for local MCP clients, Streamable HTTP for networked deployments.
-- **Session continuity** — pass a `sessionId` across calls to maintain multi-turn conversations with agents. The bridge handles A2A context/task threading automatically.
-- **Four response modes** — `artifact` (default, multimodal), `structured` (full canonical + metadata), `compact` (≤ 280-char summary), `raw` (byte-equivalent A2A payload). Switch per-deployment. Side-by-side JSON examples in the [operator guide](docs/operator-guide.md#response-modes).
-- **Structured JSON logs** (pino) with automatic correlation IDs tying every log line, every telemetry event, and every OpenTelemetry span to a single tool invocation.
-- **OpenTelemetry**, optional: `setOtelTracer(tracer)` and you get spans around every invocation and agent resolution. Zero runtime cost when unused.
-- **Graceful degradation.** One broken agent card never takes down the others. One unsupported skill schema never kills its siblings. Agent refreshes are atomic — the old card keeps serving until the new one validates.
-
----
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/skillmap-flow-compact.svg">
+  <img src="docs/assets/skillmap-flow.svg" width="100%" alt="Skillmap maps the A2A skills search and summarize to the MCP tools research__search and research__summarize. Calls go back to the agent and return a result or task ID.">
+</picture>
 
 ## Quickstart
 
-Three ways to run the bridge, in order of effort.
+You need **Node.js 20 or newer**, an MCP client, and a reachable [A2A](https://a2aproject.org) agent URL. Your client starts the bridge as an [MCP](https://modelcontextprotocol.io) stdio server.
 
-### 1. One agent, stdio, no config file
-
-The simplest setup. Point it at a single A2A agent and let it listen on stdin/stdout — that's what an MCP client (Claude Desktop, VS Code, Inspector) expects when it launches the bridge as a child process.
-
-```bash
-npx a2a-mcp-skillmap --a2a-url https://agent.example.com
-```
-
-Every skill the agent advertises now shows up as a tool in your MCP client.
-
-### 2. Multiple agents over HTTP, with a config file
-
-When you have more than one agent, need per-agent credentials, or want to serve MCP over the network instead of stdin — use a config file. Save the following as `bridge.json` (anywhere you like — the path is passed on the command line):
-
-```json
-{
-  "agents": [
-    { "url": "https://research-agent.example.com" },
-    {
-      "url": "https://compliance-agent.example.com",
-      "auth": { "mode": "bearer", "token": "..." }
-    }
-  ],
-  "transport": "http",
-  "http": {
-    "port": 3000,
-    "inboundAuth": { "mode": "bearer", "token": "my-mcp-secret" }
-  },
-  "responseMode": "artifact"
-}
-```
-
-Then start the bridge against that file:
-
-```bash
-npx a2a-mcp-skillmap --config ./bridge.json
-```
-
-The bridge loads both agents (each with its own outbound credential), exposes a single HTTP endpoint at `http://localhost:3000/mcp`, and requires MCP clients to authenticate with the `my-mcp-secret` bearer token on the way in.
-
-### 3. Embed in your own Node app (programmatic SDK)
-
-```ts
-import { createBridge, DefaultA2ADispatcher, loadConfig } from 'a2a-mcp-skillmap';
-
-const config = loadConfig({ filePath: './bridge.json' });
-const bridge = createBridge(config, {
-  dispatcher: new DefaultA2ADispatcher(),
-  // swap any default here — projector, naming, stores, auth providers
-});
-
-await bridge.start();
-// ... bridge.engine.listTools(), bridge.engine.callTool(name, args)
-await bridge.stop();
-```
-
----
-
-## Using with MCP clients
-
-### VS Code (GitHub Copilot / Kiro)
-
-Add the bridge to your workspace MCP config at `.vscode/mcp.json` (or `.kiro/settings/mcp.json` for Kiro):
+Add this to your Claude Desktop or Cursor MCP configuration and replace the sample URL with your agent's base URL or Agent Card URL. If you use VS Code or Copilot, follow the [client setup guide](docs/client-setup.md#vs-code-and-github-copilot).
 
 ```json
 {
   "mcpServers": {
-    "research-agent": {
+    "skillmap": {
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
     }
   }
 }
 ```
 
-For multiple agents or auth, point to a config file instead:
+Reload the MCP server and open the client's tool list. Select one of the agent's skills or ask the client to call it. For example, an agent named `research` with a `search` skill exposes `research__search`. Set `agents[].name` in a [bridge config](docs/client-setup.md#configure-multiple-agents-or-authentication) to choose a stable prefix.
 
-```json
-{
-  "mcpServers": {
-    "my-agents": {
-      "command": "npx",
-      "args": ["-y", "a2a-mcp-skillmap", "--config", "./bridge.json"]
-    }
-  }
-}
+### Try it with the sample agent
+
+The bundled sample runs locally and needs no model or API key. From a checkout of this repository, start it in a terminal and leave it running:
+
+```sh
+npm install --prefix examples/sample-agent
+npm start --prefix examples/sample-agent
 ```
 
-Restart the MCP server from the command palette and the agent's skills appear as tools in your chat.
-
-### Claude Desktop
-
-Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
-
-```json
-{
-  "mcpServers": {
-    "research-agent": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
-    }
-  }
-}
-```
-
-Restart Claude Desktop. The agent's skills will appear as available tools in your conversation.
-
-### Cursor
-
-Add to your Cursor MCP config at `.cursor/mcp.json` in your project root:
-
-```json
-{
-  "mcpServers": {
-    "research-agent": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://research-agent.example.com"
-      ]
-    }
-  }
-}
-```
-
-### Tips
-
-- Use `--sync-budget-ms 10000` for interactive use (faster task-handle responses).
-- Set `--log-level warn` in MCP client configs to keep stderr quiet.
-- For agents requiring auth, use a config file — don't put tokens in args where they may appear in process listings.
-
----
+Use `http://127.0.0.1:4003` in the client config above. Then call **`sample-agent__current_time`** with `{"message":"What time is it?"}`. Expect a UTC timestamp such as `2026-12-07T12:00:00.000Z` and a `sessionId` you can pass to a follow-up call. Follow the [source-build instructions](docs/client-setup.md#verify-a-source-checkout) to test the version in your checkout.
 
 ## How it works
 
-```
-┌──────────────┐     MCP (stdio / HTTP)    ┌─────────────────────────┐     A2A (JSON-RPC)     ┌──────────────┐
-│  MCP Client  │ ◀───────────────────────▶ │   a2a-mcp-skillmap      │ ◀────────────────────▶ │  A2A Agent   │
-└──────────────┘                           │ ┌─────────────────────┐ │                        └──────────────┘
-                                           │ │ AgentRegistry       │ │
-                                           │ │ ToolGenerator       │ │     ↻ resolves & refreshes agent cards
-                                           │ │ InvocationRuntime   │ │     ↻ validates args (Zod) pre-dispatch
-                                           │ │ TaskManager         │ │     ↻ tracks long-running jobs
-                                           │ │ ResponseProjector   │ │     ↻ shapes result per mode
-                                           │ └─────────────────────┘ │
-                                           └─────────────────────────┘
-```
-
-All external data — agent cards, skill schemas, MCP tool calls — is validated at ingress and normalized into a canonical internal model before any logic runs. That boundary is why behavior stays deterministic: the engine never sees raw wire data.
-
----
-
-## Session continuity (multi-turn conversations)
-
-Every tool response includes a `sessionId`. Pass it back on the next call to maintain conversation context with the same agent — the bridge maps it to the A2A `contextId` and `taskId` so the remote agent sees a continuous thread.
-
-```jsonc
-// First call — no sessionId
-{ "message": "What's the weather in Berlin?" }
-
-// Response includes sessionId
-{ "sessionId": "a1b2c3...", "artifacts": [...] }
-
-// Follow-up — pass sessionId back
-{ "message": "And tomorrow?", "sessionId": "a1b2c3..." }
-```
-
-If a previous task on the same session is still running, the bridge rejects the new call with a `SESSION_TASK_RUNNING` error and tells the LLM to wait or cancel first — preventing race conditions on the agent side.
-
----
-
-## Sync budget
-
-The sync budget controls how long the bridge waits for an A2A agent to respond before switching to async task polling. Default: 30 000 ms. Set to `0` to wait indefinitely.
-
-```bash
-# Wait up to 10 seconds, then return a task handle
-npx a2a-mcp-skillmap --a2a-url https://agent.example.com --sync-budget-ms 10000
-```
-
-When the budget expires:
-1. The bridge immediately returns a `taskId` to the MCP client.
-2. The A2A dispatch continues in the background.
-3. The LLM can poll via `task_result` or `task_status` — both actively re-query the remote agent and wait briefly before responding, so the LLM doesn't hammer the tool in a tight loop.
-
----
+If the agent's alias is `research`, its `search` skill appears as `research__search`. Calling that tool sends an A2A request back to the agent. Quick replies come back in the same call. If work outlasts the sync budget, use the returned `taskId` to check status, collect the result, or cancel. If the agent asks for input, answer on that same task using `task_reply` or MCP form elicitation. See the [task and approval flow](docs/task-workflow.md).
 
 ## Documentation
 
-- **[Examples](examples/)** — every supported way to start the bridge (CLI, env, config file, programmatic, embedded in MCP clients), with copy-pasteable snippets.
-- **[API reference](docs/api-reference.md)** — every exported symbol, its parameters, return types, and error conditions.
-- **[CLI reference](docs/cli-reference.md)** — every flag, env var, config key, and exit code.
-- **[Operator guide](docs/operator-guide.md)** — transport selection, authentication, response modes, session continuity, sync budget, observability, reference performance.
-- **[Contributor guide](docs/contributor-guide.md)** — dev setup, commit conventions, review process, release process.
-- **[Security](docs/security.md)** — threat model, secret handling, vulnerability reporting.
-- **[Traceability matrix](docs/traceability-matrix.md)** — every requirement mapped to design, code, and tests.
+| If you want to…                                       | Start here                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Connect Claude Desktop, Cursor, VS Code, or Inspector | [Client setup](docs/client-setup.md)                                            |
+| Use aliases, multiple agents, or authenticated HTTP   | [Operator guide](docs/operator-guide.md)                                        |
+| Handle progress, approvals, and follow-ups            | [Task workflow](docs/task-workflow.md)                                          |
+| Diagnose missing tools or connection errors           | [Troubleshooting](docs/client-setup.md#troubleshooting)                         |
+| Upgrade from 0.2.x                                    | [Migration guide](docs/migration-1.0.md)                                        |
+| Embed the bridge or look up settings                  | [API reference](docs/api-reference.md) · [CLI reference](docs/cli-reference.md) |
 
----
+## Compatibility and stability
 
-## Requirements
+| Component   | Support                                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------------------------- |
+| A2A         | 1.0 and 0.3 via JSON-RPC and HTTP+JSON (REST), with SSE for streaming agents                                   |
+| MCP         | Stdio and Streamable HTTP via `@modelcontextprotocol/sdk` 1.32.2                                               |
+| Node.js     | 20 or newer. CI covers Node 20 and 22                                                                          |
+| a2a-wrapper | Tested with `@a2a-wrapper/core` 3.1.0. The wrapper's native integration uses the version pinned by the wrapper |
 
-- Node.js `>=20`
-- ESM (`"type": "module"`)
-- Peer dep `@opentelemetry/api` is optional — only needed if you wire a tracer
+Starting with 1.0, the documented CLI flags and exit codes, config schema, tool names and input/output shapes, task tools and states, error codes, and defaults are the public contract. Breaking changes require a major release. The defaults are stdio, `127.0.0.1` for HTTP binds, `artifact` responses, and `info` logs on stderr. See [operational limits](docs/operator-guide.md#operational-limits) for deployment constraints.
 
----
-
-## Contributing
-
-Issues and PRs welcome. See the [contributor guide](docs/contributor-guide.md) for setup and conventions. Security issues go through [GitHub Security Advisories](../../security/advisories/new) — please don't open public issues for suspected vulnerabilities.
-
-## License
-
-[MIT](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

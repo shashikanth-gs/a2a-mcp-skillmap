@@ -18,25 +18,28 @@ import { randomUUID } from 'node:crypto';
 import type { ZodType } from 'zod';
 import type {
   AgentAuthProvider,
+  AgentConfig,
   BridgeError,
-  CanonicalError,
+  BridgeTask,
   CanonicalResult,
   FieldError,
   InvocationContext,
+  ResolvedAgent,
   ResolvedSkill,
   ToolSource,
+  WaitingRequest,
+  WaitingTaskState,
 } from '../types/index.js';
-import { TaskManager } from './task-manager.js';
+import { isTerminalTaskState } from '../types/index.js';
+import { TaskManager, TaskManagerError } from './task-manager.js';
 import { isFallbackSkill } from './fallback-skill.js';
-import { createLogger } from './logger.js';
-
-const log = createLogger({ level: 'debug' });
+import { createLogger, type Logger } from './logger.js';
 
 /**
  * Returns true when a skill should be invoked via a plain-text A2A part
  * rather than a structured data part. This applies when:
  *   - The skill declares no inputSchema (untyped), AND
- *   - The skill's inputModes are absent or exclusively `text/plain`.
+ *   - The skill's inputModes are absent or exclusively plain text.
  *
  * An absent inputModes list is treated as text-only: if the agent didn't
  * declare structured input modes, we assume it handles free-form text.
@@ -45,7 +48,7 @@ function isTextOnlySkill(skill: ResolvedSkill): boolean {
   if (skill.inputSchema) return false; // structured schema → use data part
   const modes = skill.inputModes;
   if (!modes || modes.length === 0) return true; // no modes declared → default to text
-  return modes.every((m) => m === 'text/plain');
+  return modes.every((m) => m === 'text/plain' || m === 'text');
 }
 
 // ---------------------------------------------------------------------------
@@ -58,22 +61,34 @@ export type A2ADispatchResponse =
       kind: 'final';
       artifacts: Array<{ type: string; data: unknown; name?: string }>;
       a2aTaskId?: string;
+      contextId?: string;
     }
   | {
       kind: 'task-handle';
       a2aTaskId: string;
+      contextId?: string;
+      state?: WaitingTaskState;
+      waiting?: WaitingRequest;
       /** Human-readable status from the A2A agent (e.g. "querying data…"). */
       statusMessage?: string;
+      streaming?: boolean;
     }
   | {
       kind: 'error';
       code: string;
       message: string;
       details?: Record<string, unknown>;
+      a2aTaskId?: string;
+      contextId?: string;
     };
+
+export type A2ADispatchTaskHandle = Extract<A2ADispatchResponse, { kind: 'task-handle' }>;
 
 /** Pluggable transport that sends a validated invocation to an A2A agent. */
 export interface A2ADispatcher {
+  configureAgents?(agents: readonly AgentConfig[]): void;
+  updateAgent?(agent: ResolvedAgent): void;
+
   dispatch(params: {
     agentUrl: string;
     skillId: string;
@@ -91,7 +106,15 @@ export interface A2ADispatcher {
     contextId?: string;
     /** A2A taskId to continue a previous task conversation. */
     a2aTaskId?: string;
+    reply?: TaskReply;
+    replyInteractionId?: string;
+    signal?: AbortSignal;
+    onAcknowledged?: (response: A2ADispatchTaskHandle) => void;
+    onProgress?: (message: string) => void;
   }): Promise<A2ADispatchResponse>;
+
+  /** Cancel an acknowledged remote task and return the observed state. */
+  cancelTask?(params: TaskRequest): Promise<A2ADispatchResponse>;
 
   /**
    * Re-query an in-flight A2A task by its remote task ID.
@@ -99,13 +122,18 @@ export interface A2ADispatcher {
    * `task-handle` with the latest status if still running.
    * Implementors that do not support polling may omit this method.
    */
-  getTask?(params: {
-    agentUrl: string;
-    a2aTaskId: string;
-    auth?: AgentAuthProvider;
-    correlationId: string;
-  }): Promise<A2ADispatchResponse>;
+  getTask?(params: TaskRequest): Promise<A2ADispatchResponse>;
 }
+
+export interface TaskRequest {
+  agentUrl: string;
+  a2aTaskId: string;
+  auth?: AgentAuthProvider;
+  correlationId: string;
+  signal?: AbortSignal;
+}
+
+export type TaskReply = { message: string } | { interactionId: string; optionId: string };
 
 // ---------------------------------------------------------------------------
 // Skill lookup
@@ -113,10 +141,12 @@ export interface A2ADispatcher {
 
 /** Resolver that maps a ToolSource to its canonical ResolvedSkill + schema. */
 export interface SkillLookup {
-  find(source: ToolSource): {
-    skill: ResolvedSkill;
-    inputSchema: ZodType;
-  } | undefined;
+  find(source: ToolSource):
+    | {
+        skill: ResolvedSkill;
+        inputSchema: ZodType;
+      }
+    | undefined;
   authFor(agentUrl: string): AgentAuthProvider | undefined;
 }
 
@@ -148,6 +178,7 @@ export interface InvocationRuntimeOptions {
   lookup: SkillLookup;
   taskManager: TaskManager;
   clock?: { now(): number };
+  logger?: Logger;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +190,18 @@ export class InvocationRuntime {
   private readonly lookup: SkillLookup;
   private readonly taskManager: TaskManager;
   private readonly clock: { now(): number };
+  private readonly log: Logger;
+  private readonly pendingCancellations = new Set<string>();
+  private readonly cancellations = new Map<string, Promise<BridgeTask>>();
+  private readonly replies = new Set<string>();
+  private readonly streamingTasks = new Set<string>();
 
   constructor(options: InvocationRuntimeOptions) {
     this.dispatcher = options.dispatcher;
     this.lookup = options.lookup;
     this.taskManager = options.taskManager;
     this.clock = options.clock ?? { now: () => Date.now() };
+    this.log = options.logger ?? createLogger();
   }
 
   async invoke(
@@ -184,7 +221,10 @@ export class InvocationRuntime {
       };
     }
 
-    log.debug({ correlationId: context.correlationId, agentId: source.agentId, skillId: source.skillId, args }, '[invoke] tool call received');
+    this.log.debug(
+      { correlationId: context.correlationId, skillId: source.skillId },
+      'Received tool call',
+    );
 
     // 1. Input validation GATE — must reject before any outbound call.
     const parsed = entry.inputSchema.safeParse(args);
@@ -205,7 +245,8 @@ export class InvocationRuntime {
     }
 
     // 2. Session continuity: resolve contextId and running-task guard.
-    const sessionId = context.sessionId ?? (typeof args['sessionId'] === 'string' ? args['sessionId'] : undefined);
+    const sessionId =
+      context.sessionId ?? (typeof args['sessionId'] === 'string' ? args['sessionId'] : undefined);
     // Remove sessionId from dispatch args — it's a bridge concern, not agent input.
     const dispatchArgs = { ...(parsed.data as Record<string, unknown>) };
     delete dispatchArgs['sessionId'];
@@ -213,7 +254,7 @@ export class InvocationRuntime {
     // If caller supplied a sessionId, check for a still-running task on
     // the same session — reject so the LLM knows to wait or cancel first.
     if (sessionId) {
-      const running = this.taskManager.findRunningByContext(sessionId);
+      const running = this.taskManager.findRunningByContext(sessionId, source.agentUrl);
       if (running) {
         const elapsedSec = Math.round((this.clock.now() - running.createdAt) / 1000);
         return {
@@ -236,336 +277,437 @@ export class InvocationRuntime {
       }
     }
 
-    // Resolve the A2A contextId and previous taskId for conversation continuity.
-    const contextId = sessionId ?? undefined;
-    let previousA2aTaskId: string | undefined;
-    if (contextId) {
-      const latest = this.taskManager.findLatestByContext(contextId);
-      if (latest && latest.a2aTaskId && !latest.a2aTaskId.startsWith('pending:')) {
-        previousA2aTaskId = latest.a2aTaskId;
-      }
+    const contextId = sessionId ?? randomUUID();
+    const startedAt = this.clock.now();
+    const { correlationId, signal } = context;
+    if (signal?.aborted) return this.cancelled(correlationId);
+
+    let acknowledged: A2ADispatchTaskHandle | undefined;
+    let deferredTask: BridgeTask | undefined;
+    let cancelOnAcknowledgement = false;
+    let cancelSent = false;
+    const cancelRemote = (response: A2ADispatchResponse) => {
+      if (cancelSent || response.kind !== 'task-handle') return;
+      cancelSent = true;
+      this.cancelUntracked(response, source, correlationId);
+    };
+    const scheduleCancellation = () => {
+      cancelOnAcknowledgement = true;
+      if (acknowledged) cancelRemote(acknowledged);
+      void dispatch.then(cancelRemote, () => undefined);
+    };
+    const dispatch = Promise.resolve().then(() =>
+      this.dispatcher.dispatch({
+        agentUrl: source.agentUrl,
+        skillId: source.skillId,
+        args: dispatchArgs,
+        auth: this.lookup.authFor(source.agentUrl),
+        correlationId,
+        fallback: isFallbackSkill(entry.skill) || isTextOnlySkill(entry.skill),
+        contextId,
+        onProgress: context.onProgress,
+        onAcknowledged: (response) => {
+          acknowledged = response;
+          if (cancelOnAcknowledgement) cancelRemote(response);
+          if (deferredTask) {
+            const updated = this.applyResponse(deferredTask, response, correlationId);
+            if (response.streaming) this.streamingTasks.add(updated.taskId);
+            if (
+              this.pendingCancellations.delete(updated.taskId) &&
+              !isTerminalTaskState(updated.state)
+            ) {
+              void this.cancel(updated, correlationId).catch(() => {
+                this.log.warn(
+                  { correlationId, taskId: updated.taskId },
+                  'Deferred cancellation failed',
+                );
+              });
+            }
+          }
+        },
+      }),
+    );
+
+    const budgetExceeded = Symbol('budget exceeded');
+    const clientCancelled = Symbol('client cancelled');
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const races: Array<Promise<A2ADispatchResponse | symbol>> = [dispatch];
+    if (context.syncBudgetMs > 0) {
+      races.push(
+        new Promise((resolve) => {
+          timeout = setTimeout(() => resolve(budgetExceeded), context.syncBudgetMs);
+        }),
+      );
+    }
+    if (signal) {
+      races.push(
+        new Promise((resolve) => {
+          onAbort = () => resolve(clientCancelled);
+          signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      );
     }
 
-    // 3. Dispatch to A2A agent.
-    const start = this.clock.now();
-    const auth = this.lookup.authFor(source.agentUrl);
-    const useFallbackPath = isFallbackSkill(entry.skill) || isTextOnlySkill(entry.skill);
-    log.debug({
-      correlationId: context.correlationId,
-      skillId: source.skillId,
-      inputModes: entry.skill.inputModes,
-      hasInputSchema: !!entry.skill.inputSchema,
-      isFallback: isFallbackSkill(entry.skill),
-      isTextOnly: isTextOnlySkill(entry.skill),
-      dispatchPath: useFallbackPath ? 'text-part' : 'data-part',
-      sessionId: contextId,
-      previousA2aTaskId,
-    }, '[invoke] dispatch decision');
-
-    const dispatchPromise = this.dispatcher.dispatch({
-      agentUrl: source.agentUrl,
-      skillId: source.skillId,
-      args: dispatchArgs,
-      auth,
-      correlationId: context.correlationId,
-      fallback: useFallbackPath,
-      contextId,
-      a2aTaskId: previousA2aTaskId,
-    });
-
-    // -----------------------------------------------------------------------
-    // Sync budget enforcement: if the agent doesn't respond within the
-    // configured budget, return a task-handle immediately and let the
-    // dispatch complete in the background.  The LLM can poll via
-    // task_result / task_status which will re-query the agent.
-    // A budget of 0 disables the deadline (wait forever).
-    // -----------------------------------------------------------------------
-    const budgetMs = context.syncBudgetMs;
-    let response: A2ADispatchResponse;
-
-    if (budgetMs > 0) {
-      type RaceResult =
-        | { timedOut: false; response: A2ADispatchResponse }
-        | { timedOut: true };
-
-      let raceResult: RaceResult;
-      try {
-        raceResult = await Promise.race<RaceResult>([
-          dispatchPromise.then(
-            (r): RaceResult => ({ timedOut: false, response: r }),
-          ),
-          new Promise<RaceResult>((resolve) => {
-            setTimeout(() => resolve({ timedOut: true }), budgetMs);
-          }),
-        ]);
-      } catch (err) {
-        // Dispatch rejected before the timeout (e.g. network error).
-        return {
-          kind: 'error',
-          error: {
-            code: 'A2A_PROTOCOL_ERROR',
-            message: err instanceof Error ? err.message : String(err),
-            correlationId: context.correlationId,
-            details: { agentUrl: source.agentUrl },
-          },
-        };
+    try {
+      const response = await Promise.race(races);
+      if (response === clientCancelled || signal?.aborted) {
+        scheduleCancellation();
+        return this.cancelled(correlationId);
       }
 
-      if (raceResult.timedOut) {
-        return this.handleSyncBudgetExceeded(
-          dispatchPromise,
-          source,
-          context,
-          budgetMs,
-          start,
+      const durationMs = this.clock.now() - startedAt;
+      if (response === budgetExceeded) {
+        const task = this.taskManager.createTask(
+          PENDING_TASK_ID,
+          source.agentUrl,
+          source.skillId,
+          contextId,
         );
+        deferredTask = acknowledged ? this.applyResponse(task, acknowledged, correlationId) : task;
+        if (acknowledged?.streaming) this.streamingTasks.add(task.taskId);
+        void this.finishDeferred(task.taskId, dispatch, correlationId, startedAt);
+        return this.track(deferredTask, correlationId, durationMs);
       }
-      response = raceResult.response;
-    } else {
-      try {
-        response = await dispatchPromise;
-      } catch (err) {
+      if (typeof response === 'symbol') throw new Error('Unexpected dispatch result');
+
+      this.log.debug(
+        { correlationId, responseKind: response.kind, durationMs },
+        'Received A2A response',
+      );
+      if (response.kind === 'error') {
+        return this.failure(response.code, response.message, correlationId, response.details);
+      }
+
+      const effectiveContextId = response.contextId || contextId;
+      if (response.kind === 'final') {
         return {
-          kind: 'error',
-          error: {
-            code: 'A2A_PROTOCOL_ERROR',
-            message: err instanceof Error ? err.message : String(err),
-            correlationId: context.correlationId,
-            details: { agentUrl: source.agentUrl },
-          },
-        };
-      }
-    }
-
-    const durationMs = this.clock.now() - start;
-    log.debug({ correlationId: context.correlationId, responseKind: response.kind, durationMs }, '[invoke] a2a response received');
-
-    // 3. Route based on response kind.
-    if (response.kind === 'error') {
-      const canonical: CanonicalError = {
-        code: response.code,
-        message: response.message,
-        correlationId: context.correlationId,
-        details: response.details,
-      };
-      return {
-        kind: 'error',
-        error: {
-          code: canonical.code,
-          message: canonical.message,
-          correlationId: canonical.correlationId,
-          details: { agentUrl: source.agentUrl },
-        },
-      };
-    }
-
-    if (response.kind === 'final') {
-      // Generate a sessionId for conversation continuity even on fast-path.
-      const effectiveSessionId = contextId ?? randomUUID();
-      const result: CanonicalResult = {
-        status: 'success',
-        sessionId: effectiveSessionId,
-        artifacts: response.artifacts,
-        metadata: {
-          agentUrl: source.agentUrl,
-          skillId: source.skillId,
-          durationMs,
-          correlationId: context.correlationId,
-          ...(response.a2aTaskId !== undefined
-            ? { a2aTaskId: response.a2aTaskId }
-            : {}),
-        },
-      };
-      return { kind: 'fast-path', result };
-    }
-
-    // Long path: create a tracked bridge task.
-    const effectiveContextId = contextId ?? randomUUID();
-    const task = this.taskManager.createTask(
-      response.a2aTaskId,
-      source.agentUrl,
-      source.skillId,
-      effectiveContextId,
-    );
-
-    // Persist the initial agent status message if present.
-    if (response.statusMessage) {
-      this.taskManager.updateStatusMessage(task.taskId, response.statusMessage);
-    }
-
-    // Build an instructive artifact so the LLM knows the task is pending
-    // and which tool to call next.
-    const statusHint = response.statusMessage
-      ? ` Agent status: ${response.statusMessage}`
-      : '';
-    const pendingArtifact = {
-      type: 'text/plain',
-      data: `Task accepted and running (taskId: "${task.taskId}").${statusHint} ` +
-        `Use the task_result tool with taskId "${task.taskId}" to retrieve the ` +
-        `result when ready, or task_status to check progress.`,
-    };
-
-    log.debug({
-      correlationId: context.correlationId,
-      bridgeTaskId: task.taskId,
-      a2aTaskId: response.a2aTaskId,
-      statusMessage: response.statusMessage,
-    }, '[invoke] long-path task created');
-
-    const result: CanonicalResult = {
-      status: 'success',
-      taskId: task.taskId,
-      taskState: task.state,
-      sessionId: effectiveContextId,
-      artifacts: [pendingArtifact],
-      metadata: {
-        agentUrl: source.agentUrl,
-        skillId: source.skillId,
-        durationMs,
-        correlationId: context.correlationId,
-        a2aTaskId: response.a2aTaskId,
-      },
-    };
-    return { kind: 'long-path', result, bridgeTaskId: task.taskId };
-  }
-
-  // -------------------------------------------------------------------------
-  // Sync-budget timeout helpers
-  // -------------------------------------------------------------------------
-
-  /**
-   * Called when `syncBudgetMs` expires before the dispatcher responds.
-   * Creates a bridge task immediately and lets the dispatch promise settle
-   * in the background so the result is available when the LLM polls.
-   */
-  private handleSyncBudgetExceeded(
-    dispatchPromise: Promise<A2ADispatchResponse>,
-    source: ToolSource,
-    context: InvocationContext,
-    budgetMs: number,
-    startTs: number,
-  ): InvocationOutcome {
-    const durationMs = this.clock.now() - startTs;
-    log.info({
-      correlationId: context.correlationId,
-      skillId: source.skillId,
-      budgetMs,
-      durationMs,
-    }, '[invoke] sync budget exceeded — switching to long-path');
-
-    // Create a bridge task with a placeholder a2aTaskId.  The background
-    // handler will patch it to 'completed' (or 'failed') once the dispatch
-    // settles.
-    const PENDING_MARKER = 'pending:sync-budget-exceeded';
-    const sessionId = context.sessionId ?? (typeof context.sessionId === 'string' ? context.sessionId : undefined);
-    const effectiveContextId = sessionId ?? randomUUID();
-    const task = this.taskManager.createTask(
-      PENDING_MARKER,
-      source.agentUrl,
-      source.skillId,
-      effectiveContextId,
-    );
-
-    // Fire-and-forget: let the dispatch resolve in the background.
-    this.deferDispatchCompletion(
-      task.taskId, dispatchPromise, source, context.correlationId,
-    );
-
-    const pendingArtifact = {
-      type: 'text/plain',
-      data:
-        `The agent is still processing (exceeded ${budgetMs}ms sync budget). ` +
-        `A background request is in flight.\n` +
-        `Use the task_result tool with taskId "${task.taskId}" to retrieve ` +
-        `the result when ready, or task_status to check progress.`,
-    };
-
-    const result: CanonicalResult = {
-      status: 'success',
-      taskId: task.taskId,
-      taskState: task.state,
-      sessionId: effectiveContextId,
-      artifacts: [pendingArtifact],
-      metadata: {
-        agentUrl: source.agentUrl,
-        skillId: source.skillId,
-        durationMs,
-        correlationId: context.correlationId,
-      },
-    };
-    return { kind: 'long-path', result, bridgeTaskId: task.taskId };
-  }
-
-  /**
-   * Attach a background handler to a still-in-flight dispatch promise.
-   * When the promise settles, the bridge task is transitioned to its
-   * terminal state so subsequent `task_result` calls return the answer.
-   */
-  private deferDispatchCompletion(
-    bridgeTaskId: string,
-    dispatchPromise: Promise<A2ADispatchResponse>,
-    source: ToolSource,
-    correlationId: string,
-  ): void {
-    dispatchPromise
-      .then((response) => {
-        if (response.kind === 'final') {
-          const result: CanonicalResult = {
+          kind: 'fast-path',
+          result: {
             status: 'success',
+            sessionId: effectiveContextId,
             artifacts: response.artifacts,
             metadata: {
               agentUrl: source.agentUrl,
               skillId: source.skillId,
-              durationMs: 0,
+              durationMs,
               correlationId,
-              ...(response.a2aTaskId ? { a2aTaskId: response.a2aTaskId } : {}),
+              a2aTaskId: response.a2aTaskId,
             },
-          };
-          this.taskManager.updateTaskState(bridgeTaskId, {
-            newState: 'completed',
-            result,
-          });
-          log.info(
-            { correlationId, bridgeTaskId },
-            '[invoke] deferred dispatch completed — task updated',
-          );
-        } else if (response.kind === 'error') {
-          this.taskManager.updateTaskState(bridgeTaskId, {
-            newState: 'failed',
-            error: {
-              code: response.code,
-              message: response.message,
-              correlationId,
-            },
-          });
-          log.warn(
-            { correlationId, bridgeTaskId, error: response },
-            '[invoke] deferred dispatch returned error',
-          );
-        } else {
-          // task-handle: the agent itself is long-running *and* it took
-          // longer than the sync budget just to acknowledge.  Rare, but
-          // log it.  The task stays 'running' with a placeholder
-          // a2aTaskId, so refreshTask will skip it gracefully.
-          log.info(
-            { correlationId, bridgeTaskId, a2aTaskId: response.a2aTaskId },
-            '[invoke] deferred dispatch returned task-handle',
-          );
-        }
-      })
-      .catch((err) => {
-        this.taskManager.updateTaskState(bridgeTaskId, {
-          newState: 'failed',
-          error: {
-            code: 'A2A_PROTOCOL_ERROR',
-            message: err instanceof Error ? err.message : String(err),
-            correlationId,
           },
-        });
-        log.error(
-          { correlationId, bridgeTaskId, err },
-          '[invoke] deferred dispatch threw',
+        };
+      }
+
+      const task = this.taskManager.createTask(
+        response.a2aTaskId,
+        source.agentUrl,
+        source.skillId,
+        effectiveContextId,
+      );
+      return this.track(
+        this.applyResponse(task, response, correlationId),
+        correlationId,
+        durationMs,
+      );
+    } catch (error) {
+      if (error instanceof TaskManagerError && error.code === 'TASK_CAPACITY_EXCEEDED') {
+        scheduleCancellation();
+        return this.failure(error.code, error.message, correlationId);
+      }
+      return this.failure(
+        'A2A_PROTOCOL_ERROR',
+        error instanceof Error ? error.message : String(error),
+        correlationId,
+      );
+    } finally {
+      clearTimeout(timeout);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  applyResponse(
+    task: BridgeTask,
+    response: A2ADispatchResponse,
+    correlationId: string,
+    durationMs = 0,
+  ): BridgeTask {
+    const current = this.taskManager.getTask(task.taskId);
+    if (!current || isTerminalTaskState(current.state)) return current ?? task;
+    const ids = { a2aTaskId: response.a2aTaskId, contextId: response.contextId };
+    if (response.kind === 'task-handle') {
+      return this.taskManager.updateRemoteTask(task.taskId, {
+        newState: response.state ?? 'running',
+        ...ids,
+        waiting: response.waiting,
+        statusMessage: response.statusMessage,
+      });
+    }
+    if (response.kind === 'error') {
+      return this.taskManager.updateRemoteTask(task.taskId, {
+        newState: response.code === 'A2A_TASK_CANCELLED' ? 'cancelled' : 'failed',
+        ...ids,
+        error: {
+          code: response.code,
+          message: response.message,
+          correlationId,
+          details: response.details,
+        },
+      });
+    }
+
+    const finished: BridgeTask = {
+      ...task,
+      a2aTaskId: ids.a2aTaskId || task.a2aTaskId,
+      contextId: ids.contextId || task.contextId,
+      statusMessage: undefined,
+      waiting: undefined,
+      state: 'completed',
+    };
+    const result = taskResult(finished, correlationId, durationMs);
+    result.artifacts = response.artifacts;
+    return this.taskManager.updateRemoteTask(task.taskId, {
+      newState: 'completed',
+      ...ids,
+      result,
+    });
+  }
+
+  hasActiveStream(taskId: string): boolean {
+    return this.streamingTasks.has(taskId);
+  }
+
+  async reply(
+    task: BridgeTask,
+    reply: TaskReply,
+    correlationId: string,
+    options: {
+      syncBudgetMs?: number;
+      signal?: AbortSignal;
+      onProgress?: (message: string) => void;
+    } = {},
+  ): Promise<BridgeTask> {
+    const { syncBudgetMs = 0, signal, onProgress } = options;
+    signal?.throwIfAborted();
+    if (this.replies.has(task.taskId)) throw new Error('A reply is already in progress');
+    this.replies.add(task.taskId);
+    const onAbort = () => {
+      void this.cancel(task, correlationId).catch(() => {
+        this.log.warn({ correlationId }, 'Could not cancel the task during reply');
+      });
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let waitingForReply = true;
+    const pending = Promise.resolve()
+      .then(() =>
+        this.dispatcher.dispatch({
+          ...this.taskRequest(task, correlationId),
+          contextId: task.contextId,
+          skillId: task.skillId,
+          args: {},
+          reply,
+          replyInteractionId: task.waiting?.interactionId,
+          signal,
+          onAcknowledged: (response) => {
+            this.applyResponse(task, response, correlationId);
+            if (response.streaming) this.streamingTasks.add(task.taskId);
+          },
+          onProgress: onProgress
+            ? (message) => {
+                if (waitingForReply) onProgress(message);
+              }
+            : undefined,
+        }),
+      )
+      .then((response) => {
+        // Leave the waiting request available when the send failed at the RPC level.
+        if (response.kind === 'error' && !response.a2aTaskId) throw new Error(response.message);
+        return this.applyResponse(task, response, correlationId);
+      })
+      .finally(() => {
+        this.replies.delete(task.taskId);
+        this.streamingTasks.delete(task.taskId);
+      });
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      if (syncBudgetMs === 0) return await pending;
+      const budget = new Promise<BridgeTask>((resolve) => {
+        timeout = setTimeout(
+          () => resolve(this.taskManager.getTask(task.taskId) ?? task),
+          syncBudgetMs,
         );
       });
+      return await Promise.race([pending, budget]);
+    } finally {
+      waitingForReply = false;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
+
+  async cancel(task: BridgeTask, correlationId: string): Promise<BridgeTask> {
+    if (isTerminalTaskState(task.state)) {
+      throw new TaskManagerError(
+        'Task ' + task.taskId + ' is already terminal (' + task.state + ')',
+        'TASK_ALREADY_TERMINAL',
+        task.taskId,
+      );
+    }
+    if (task.a2aTaskId === PENDING_TASK_ID) {
+      this.pendingCancellations.add(task.taskId);
+      return this.taskManager.updateRemoteTask(task.taskId, {
+        newState: task.state,
+        statusMessage: 'Cancellation requested. Waiting for the agent to acknowledge the task.',
+      });
+    }
+    const existing = this.cancellations.get(task.taskId);
+    if (existing) return existing;
+
+    const cancellation = this.cancelAcknowledged(task, correlationId);
+    this.cancellations.set(task.taskId, cancellation);
+    try {
+      return await cancellation;
+    } finally {
+      this.cancellations.delete(task.taskId);
+    }
+  }
+
+  private async cancelAcknowledged(task: BridgeTask, correlationId: string): Promise<BridgeTask> {
+    if (!this.dispatcher.cancelTask || this.taskManager.hasCustomCanceller) {
+      return this.taskManager.cancelTask(task.taskId);
+    }
+
+    const response = await this.dispatcher.cancelTask(this.taskRequest(task, correlationId));
+    if (response.kind === 'task-handle' || (response.kind === 'error' && !response.a2aTaskId)) {
+      throw new Error(
+        response.kind === 'error' ? response.message : 'Agent did not confirm cancellation',
+      );
+    }
+    return this.applyResponse(task, response, correlationId);
+  }
+
+  private taskRequest(task: BridgeTask, correlationId: string): TaskRequest {
+    return {
+      agentUrl: task.agentUrl,
+      a2aTaskId: task.a2aTaskId,
+      auth: this.lookup.authFor(task.agentUrl),
+      correlationId,
+    };
+  }
+
+  private async finishDeferred(
+    taskId: string,
+    dispatch: Promise<A2ADispatchResponse>,
+    correlationId: string,
+    startedAt: number,
+  ): Promise<void> {
+    try {
+      const response = await dispatch.catch(
+        (error: unknown): A2ADispatchResponse => ({
+          kind: 'error',
+          code: 'A2A_PROTOCOL_ERROR',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      const task = this.taskManager.getTask(taskId);
+      if (!task) return;
+      const updated = this.applyResponse(
+        task,
+        response,
+        correlationId,
+        this.clock.now() - startedAt,
+      );
+      if (this.pendingCancellations.has(taskId) && !isTerminalTaskState(updated.state)) {
+        await this.cancel(updated, correlationId);
+      }
+    } catch {
+      this.log.warn({ correlationId, taskId }, 'Deferred task update failed');
+    } finally {
+      this.pendingCancellations.delete(taskId);
+      this.streamingTasks.delete(taskId);
+    }
+  }
+
+  private cancelUntracked(
+    task: A2ADispatchTaskHandle,
+    source: ToolSource,
+    correlationId: string,
+  ): void {
+    void Promise.resolve()
+      .then(() =>
+        this.dispatcher.cancelTask?.({
+          agentUrl: source.agentUrl,
+          a2aTaskId: task.a2aTaskId,
+          auth: this.lookup.authFor(source.agentUrl),
+          correlationId,
+        }),
+      )
+      .catch(() => this.log.warn({ correlationId }, 'Deferred cancellation failed'));
+  }
+
+  private track(task: BridgeTask, correlationId: string, durationMs: number): InvocationOutcome {
+    return {
+      kind: 'long-path',
+      result: taskResult(task, correlationId, durationMs),
+      bridgeTaskId: task.taskId,
+    };
+  }
+
+  private cancelled(correlationId: string): InvocationOutcome {
+    return this.failure('TASK_CANCELLED', 'The MCP client cancelled the call', correlationId);
+  }
+
+  private failure(
+    code: string,
+    message: string,
+    correlationId: string,
+    details?: Record<string, unknown>,
+  ): InvocationOutcome {
+    return { kind: 'error', error: { code, message, correlationId, details } };
+  }
+}
+
+export const PENDING_TASK_ID = 'pending:sync-budget-exceeded';
+
+export function taskResult(
+  task: BridgeTask,
+  correlationId: string,
+  durationMs = 0,
+): CanonicalResult {
+  const statusHint = task.statusMessage ? ' ' + task.statusMessage : '';
+  let hint: string = task.statusMessage ?? '';
+  if (task.state === 'running') {
+    const elapsed = Math.max(0, Math.round((Date.now() - task.createdAt) / 1000));
+    hint =
+      'Task ' +
+      task.taskId +
+      ' is still running (' +
+      elapsed +
+      's elapsed).' +
+      statusHint +
+      ' Use task_status for progress or task_result for the final answer.';
+  } else if (task.state === 'input-required') {
+    hint =
+      'Task ' +
+      task.taskId +
+      ' needs input.' +
+      statusHint +
+      ' Use task_reply to continue this task.';
+  } else if (task.state === 'auth-required') {
+    hint = 'Task ' + task.taskId + ' requires authentication outside the bridge.' + statusHint;
+  }
+  return {
+    status: 'success',
+    taskId: task.taskId,
+    taskState: task.state,
+    sessionId: task.contextId,
+    waiting: task.waiting,
+    artifacts: task.result?.artifacts ?? (hint ? [{ type: 'text/plain', data: hint }] : []),
+    metadata: {
+      agentUrl: task.agentUrl,
+      skillId: task.skillId,
+      durationMs,
+      correlationId,
+      ...(task.a2aTaskId !== PENDING_TASK_ID ? { a2aTaskId: task.a2aTaskId } : {}),
+    },
+  };
 }

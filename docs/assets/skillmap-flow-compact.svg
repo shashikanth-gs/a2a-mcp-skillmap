@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 334" role="img" aria-labelledby="title desc">
+  <title id="title">How Skillmap maps A2A skills to MCP tools</title>
+  <desc id="desc">Skillmap uses the research alias to turn search and summarize into research__search and research__summarize.</desc>
+  <style>
+    svg { --bg:#f5f7fc;--surface:#fff;--text:#15213a;--muted:#526482;--line:#cdd8e9;--blue:#2554c7;--blue-panel:#eaf0ff;--mint:#076958;--mint-panel:#e4f6ed;--dark-panel:#142341;--dark-text:#f3f7ff;--dark-muted:#b9cbea; }
+    @media (prefers-color-scheme:dark) { svg { --bg:#101a2d;--surface:#17253c;--text:#edf3ff;--muted:#a4b8d6;--line:#344968;--blue:#a1baff;--blue-panel:#263a67;--mint:#94e3c9;--mint-panel:#1a433b;--dark-panel:#1c3155; } }
+    text { font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--text); }
+    .mono { font-family:ui-monospace,"Cascadia Code",Consolas,monospace; }
+    .label { font-size:12px;font-weight:760;letter-spacing:.7px;fill:var(--muted); }
+    .name { font-size:14px;font-weight:650; }
+    .blue { fill:var(--blue); }
+    .mint { fill:var(--mint); }
+  </style>
+  <rect x="1" y="1" width="388" height="332" rx="17" style="fill:var(--bg);stroke:var(--line)" stroke-width="2"/>
+  <rect x="16" y="16" width="358" height="65" rx="11" style="fill:var(--dark-panel)"/>
+  <path d="M32 37h8l8 6-8 6h-8m12-6h10" fill="none" stroke="#91b6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="64" y="49" font-size="21" font-weight="750" style="fill:var(--dark-text)">Skillmap</text>
+  <text class="mono" x="64" y="67" font-size="13" style="fill:var(--dark-muted)">Agent alias: research</text>
+
+  <text class="label" x="22" y="106">A2A SKILLS</text>
+  <text class="label" x="179" y="106">MCP TOOLS</text>
+  <rect x="16" y="117" width="127" height="37" rx="7" style="fill:var(--blue-panel)"/>
+  <rect x="16" y="164" width="127" height="37" rx="7" style="fill:var(--blue-panel)"/>
+  <rect x="173" y="117" width="201" height="37" rx="7" style="fill:var(--mint-panel)"/>
+  <rect x="173" y="164" width="201" height="37" rx="7" style="fill:var(--mint-panel)"/>
+  <path d="M150 136h15m-5-4 5 4-5 4m-10 43h15m-5-4 5 4-5 4" fill="none" style="stroke:var(--blue)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="mono name blue" x="25" y="141">search</text>
+  <text class="mono name blue" x="25" y="188">summarize</text>
+  <text class="mono name mint" x="184" y="141">research__search</text>
+  <text class="mono name mint" x="184" y="188">research__summarize</text>
+
+  <rect x="16" y="218" width="358" height="99" rx="9" style="fill:var(--surface);stroke:var(--line)"/>
+  <text x="29" y="241" font-size="15" font-weight="650"><tspan class="mono blue">tools/call</tspan> goes back to the A2A agent.</text>
+  <text x="29" y="261" font-size="15" style="fill:var(--muted)">The client gets a result or a <tspan class="mono mint">taskId</tspan>.</text>
+  <path d="M29 274H361" fill="none" style="stroke:var(--line)"/>
+  <text class="mono mint" x="29" y="293" font-size="13" font-weight="650">task_status · task_result</text>
+  <text class="mono mint" x="29" y="309" font-size="13" font-weight="650">task_reply · task_cancel</text>
+</svg>

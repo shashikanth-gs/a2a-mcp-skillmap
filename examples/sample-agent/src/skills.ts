@@ -12,13 +12,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export type Command = 'date' | 'uptime' | 'whoami' | 'hostname' | 'pwd';
-export const SUPPORTED_COMMANDS: Command[] = [
-  'date',
-  'uptime',
-  'whoami',
-  'hostname',
-  'pwd',
-];
+export const SUPPORTED_COMMANDS: Command[] = ['date', 'uptime', 'whoami', 'hostname', 'pwd'];
 
 interface CommandSpec {
   argv: string[];

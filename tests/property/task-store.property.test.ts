@@ -23,9 +23,7 @@ const taskStateArb: fc.Arbitrary<TaskState> = fc.constantFrom(
 );
 
 const canonicalResultArb: fc.Arbitrary<CanonicalResult> = fc.record({
-  status: fc.constantFrom('success', 'error') as fc.Arbitrary<
-    'success' | 'error'
-  >,
+  status: fc.constantFrom('success', 'error') as fc.Arbitrary<'success' | 'error'>,
   artifacts: fc.array(
     fc.record({
       type: fc.constantFrom('application/json', 'text/plain'),

@@ -9,6 +9,20 @@
  */
 
 import { z } from 'zod';
+import { parseAgentUrl } from '../a2a/card-url.js';
+
+function validHeaderName(name: string): boolean {
+  return (
+    /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) &&
+    !/^(?:host|content-length|content-type|connection|transfer-encoding|upgrade|a2a-version)$/i.test(
+      name,
+    )
+  );
+}
+
+function validHeaderValue(value: string): boolean {
+  return !/[\u0000-\u0008\u000A-\u001F\u007F\u0100-\uFFFF]/.test(value);
+}
 
 // ---------------------------------------------------------------------------
 // Schema Definition
@@ -24,23 +38,72 @@ export const BridgeConfigSchema = z.object({
   agents: z
     .array(
       z.object({
-        url: z.string().url(),
+        url: z.string().refine((value) => {
+          try {
+            parseAgentUrl(value);
+            return true;
+          } catch {
+            return false;
+          }
+        }, 'Expected an HTTP or HTTPS URL without user information'),
+        name: z
+          .string()
+          .regex(/^[a-zA-Z0-9_-]{1,32}$/)
+          .optional(),
+        allowedHosts: z
+          .array(z.string().regex(/^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]+)?$/))
+          .optional(),
+        headers: z
+          .record(
+            z.string().refine(validHeaderName, 'Invalid or reserved request header'),
+            z.string().refine(validHeaderValue, 'Invalid request header value'),
+          )
+          .optional(),
+        transport: z.enum(['json-rpc', 'rest']).optional(),
+        protocolVersion: z.enum(['1.0', '0.3']).optional(),
+        blockPrivateNetworks: z.boolean().optional(),
+        cardTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
+        requestTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
         auth: z
           .object({
             mode: z.enum(['none', 'bearer', 'api_key']),
             token: z.string().optional(),
-            headerName: z.string().optional(),
+            headerName: z
+              .string()
+              .refine(validHeaderName, 'Invalid or reserved request header')
+              .optional(),
           })
           .default({ mode: 'none' }),
       }),
     )
-    .min(1),
+    .min(1)
+    .superRefine((agents, ctx) => {
+      const names = new Set<string>();
+      agents.forEach(({ name }, index) => {
+        if (name === undefined) return;
+        if (names.has(name)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, 'name'],
+            message: 'Agent name must be unique',
+          });
+        }
+        names.add(name);
+      });
+    }),
+
+  requireAllAgents: z.boolean().optional(),
+  cardRefreshMs: z.number().int().min(0).max(2_147_483_647).optional(),
 
   transport: z.enum(['stdio', 'http']).default('stdio'),
 
   http: z
     .object({
       port: z.number().int().min(1).max(65535).default(3000),
+      host: z.string().min(1).optional(),
+      allowedHosts: z.array(z.string().min(1)).optional(),
+      allowedOrigins: z.array(z.string().url()).optional(),
+      stateful: z.boolean().optional(),
       inboundAuth: z
         .object({
           mode: z.enum(['none', 'bearer', 'api_key']).default('none'),
@@ -51,14 +114,13 @@ export const BridgeConfigSchema = z.object({
     })
     .optional(),
 
-  responseMode: z
-    .enum(['structured', 'compact', 'artifact', 'raw'])
-    .default('artifact'),
+  responseMode: z.enum(['structured', 'compact', 'artifact', 'raw']).default('artifact'),
 
   fallbackTool: z.enum(['none', 'message']).default('message'),
 
   syncBudgetMs: z.number().int().min(0).default(30_000),
 
+  maxTasks: z.number().int().positive().optional(),
   taskRetentionMs: z.number().int().min(0).default(3_600_000), // 1 hour
 
   retry: z
@@ -66,15 +128,13 @@ export const BridgeConfigSchema = z.object({
       maxAttempts: z.number().int().min(1).default(3),
       initialDelayMs: z.number().int().min(0).default(500),
     })
-    .default({}),
+    .prefault({}),
 
   logging: z
     .object({
-      level: z
-        .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])
-        .default('info'),
+      level: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
     })
-    .default({}),
+    .prefault({}),
 
   /**
    * Trace-context forwarding and caller attribution for delegated A2A calls.
@@ -86,9 +146,9 @@ export const BridgeConfigSchema = z.object({
     .object({
       forwardTraceContext: z.boolean().default(true),
       parentAgentId: z.string().min(1).max(256).optional(),
-      propagatedMetadata: z.record(z.unknown()).optional(),
+      propagatedMetadata: z.record(z.string(), z.unknown()).optional(),
     })
-    .default({}),
+    .prefault({}),
 });
 
 // ---------------------------------------------------------------------------
