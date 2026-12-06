@@ -43,6 +43,7 @@ export function buildProgram(): Command {
       ]),
     )
     .option('--port <n>', 'HTTP port (when --transport=http)', (v) => Number(v))
+    .option('--host <address>', 'HTTP bind address (default: 127.0.0.1)')
     .addOption(
       new Option('--response-mode <mode>', 'Response shaping mode').choices([
         'structured',
@@ -78,6 +79,7 @@ interface ParsedFlags {
   a2aUrl?: string[];
   transport?: string;
   port?: number;
+  host?: string;
   responseMode?: string;
   fallbackTool?: string;
   syncBudgetMs?: number;
@@ -92,6 +94,7 @@ function flagsToRawConfig(flags: ParsedFlags): Partial<RawConfig> {
   }
   if (flags.transport !== undefined) out.transport = flags.transport;
   if (flags.port !== undefined) out.http = { port: flags.port };
+  if (flags.host !== undefined) out.http = { ...out.http, host: flags.host };
   if (flags.responseMode !== undefined) out.responseMode = flags.responseMode;
   if (flags.fallbackTool !== undefined) out.fallbackTool = flags.fallbackTool;
   if (flags.syncBudgetMs !== undefined) out.syncBudgetMs = flags.syncBudgetMs;
@@ -173,6 +176,9 @@ export async function runCli(
 
     const http = createHttpAdapter(bridge.engine, {
       port,
+      host: config.http?.host,
+      allowedHosts: config.http?.allowedHosts,
+      allowedOrigins: config.http?.allowedOrigins,
       ...(inbound !== undefined ? { inboundAuth: inbound } : {}),
     });
     try {

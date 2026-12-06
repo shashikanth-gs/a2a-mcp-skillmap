@@ -41,6 +41,9 @@ export const BridgeConfigSchema = z.object({
   http: z
     .object({
       port: z.number().int().min(1).max(65535).default(3000),
+      host: z.string().min(1).optional(),
+      allowedHosts: z.array(z.string().min(1)).optional(),
+      allowedOrigins: z.array(z.string().url()).optional(),
       inboundAuth: z
         .object({
           mode: z.enum(['none', 'bearer', 'api_key']).default('none'),

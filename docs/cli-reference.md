@@ -9,6 +9,7 @@ All flags can also be supplied via environment variables or a JSON configuration
 | `--a2a-url <url>` | `A2A_MCP_AGENTS` | `agents[].url` | _required_ | Repeatable; env var is comma-separated. |
 | `--transport <mode>` | `A2A_MCP_TRANSPORT` | `transport` | `stdio` | `stdio` \| `http` |
 | `--port <n>` | `A2A_MCP_PORT` | `http.port` | `3000` | HTTP port (1–65535). |
+| `--host <address>` | `A2A_MCP_HOST` | `http.host` | `127.0.0.1` | HTTP listen address. Non-loopback binds require inbound authentication. |
 | `--response-mode <mode>` | `A2A_MCP_RESPONSE_MODE` | `responseMode` | `artifact` | `artifact` \| `structured` \| `compact` \| `raw`. See [operator guide](operator-guide.md#response-modes) for examples. |
 | `--fallback-tool <mode>` | `A2A_MCP_FALLBACK_TOOL` | `fallbackTool` | `message` | `none` \| `message`. Controls what happens when an agent card advertises zero skills. |
 | `--sync-budget-ms <ms>` | `A2A_MCP_SYNC_BUDGET_MS` | `syncBudgetMs` | `30000` | Max milliseconds to wait for an A2A response before switching to async task polling. `0` = wait indefinitely. |

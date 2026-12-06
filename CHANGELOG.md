@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Caller attribution.** New `propagation` config (`forwardTraceContext`, `parentAgentId`, `propagatedMetadata`; env `A2A_MCP_TRACE_FORWARDING`, `A2A_MCP_PARENT_AGENT_ID`). `parentAgentId` and a bounded, redacted `propagatedMetadata` are sent as `metadata.parent_agent_id` / `metadata.propagated_metadata`.
 
 ### Fixed
+- MCP initialization reports the installed package version on stdio and HTTP.
 - **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
+
+### Security
+- HTTP binds to `127.0.0.1` by default, validates Host and Origin, and requires inbound authentication for non-loopback binds.
 
 ## [0.2.1] — 2026-05-13
 

@@ -13,9 +13,15 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { BridgeEngine } from '../core/engine.js';
 import type { InboundAuthProvider } from '../types/index.js';
 import { registerBridgeTools } from './register-tools.js';
+import { defaultServerInfo } from './server-info.js';
+
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 export interface HttpAdapterOptions {
   port: number;
+  host?: string;
+  allowedHosts?: readonly string[];
+  allowedOrigins?: readonly string[];
   inboundAuth?: InboundAuthProvider;
   info?: { name: string; version: string };
 }
@@ -43,13 +49,40 @@ export function createHttpAdapter(
   engine: BridgeEngine,
   options: HttpAdapterOptions,
 ): HttpAdapter {
-  const server = new McpServer(
-    options.info ?? { name: 'a2a-mcp-skillmap', version: '0.1.0' },
-  );
+  const host = options.host ?? '127.0.0.1';
+  const bindHost = host === '[::1]' ? '::1' : host;
+  const loopback = LOOPBACK_HOSTS.includes(host.toLowerCase()) || host === '::1';
+  if (!loopback && (!options.inboundAuth || options.inboundAuth.mode === 'none')) {
+    throw new Error('HTTP binding outside loopback requires inbound authentication');
+  }
+
+  const allowedHosts = new Set(options.allowedHosts?.map((name) => name.toLowerCase()));
+  const allowedOrigins = new Set(options.allowedOrigins);
+  const info = options.info ?? defaultServerInfo;
+  const server = new McpServer(info);
   registerBridgeTools(server, engine);
 
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use((req, res, next) => {
+    const authority = req.headers.host?.toLowerCase();
+    const origin = req.headers.origin;
+    const localAuthority = LOOPBACK_HOSTS.some(
+      (name) => authority === name || authority === `${name}:${actualPort}`,
+    );
+    if (!authority || (!localAuthority && !allowedHosts.has(authority))) {
+      res.status(403).json({ error: { code: 'HOST_NOT_ALLOWED' } });
+      return;
+    }
+    if (
+      origin !== undefined &&
+      !(localAuthority && origin === `http://${authority}`) &&
+      !allowedOrigins.has(origin)
+    ) {
+      res.status(403).json({ error: { code: 'ORIGIN_NOT_ALLOWED' } });
+      return;
+    }
+    next();
+  });
 
   // Inbound auth middleware (runs before MCP handling).
   if (options.inboundAuth) {
@@ -79,15 +112,14 @@ export function createHttpAdapter(
       }
     });
   }
+  app.use(express.json({ limit: '4mb' }));
 
   // Stateless mode: the SDK refuses to reuse a transport across requests
   // ("Create a new transport per request"), so each request gets its own
   // transport and MCP server. Tool callbacks read the caller's `traceparent`
   // from this request's headers (see register-tools).
   app.all('/mcp', async (req, res) => {
-    const perRequest = new McpServer(
-      options.info ?? { name: 'a2a-mcp-skillmap', version: '0.1.0' },
-    );
+    const perRequest = new McpServer(info);
     registerBridgeTools(perRequest, engine);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
@@ -121,7 +153,7 @@ export function createHttpAdapter(
     },
     async start() {
       await new Promise<void>((resolve, reject) => {
-        listener = app.listen(options.port);
+        listener = app.listen(options.port, bindHost);
         listener.once('listening', () => {
           const addr = listener!.address() as AddressInfo | null;
           if (addr && typeof addr === 'object') actualPort = addr.port;

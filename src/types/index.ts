@@ -260,6 +260,7 @@ export interface IncomingRequest {
 
 /** Inbound authentication provider for HTTP transport. */
 export interface InboundAuthProvider {
+  readonly mode?: 'none' | 'bearer' | 'api_key';
   /** Validate an incoming HTTP request. Returns true if authorized. */
   authenticate(req: IncomingRequest): Promise<boolean>;
 }
