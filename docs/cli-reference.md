@@ -36,7 +36,7 @@ These have no direct CLI flag; set via env or config.
 
 ## Per-agent auth (config file only)
 
-Use `agents[].headers` for gateway or tenant headers. JSON config string values support `${ENV}` and `${ENV:-default}`. Each agent can set `protocolVersion`, `transport`, `allowedHosts`, `blockPrivateNetworks`, `cardTimeoutMs`, and `requestTimeoutMs`. See the [README configuration example](../README.md#2-multiple-agents-over-http-with-a-config-file).
+Use `agents[].headers` for gateway or tenant headers. JSON config string values support `${ENV}` and `${ENV:-default}`. Each agent can set `protocolVersion`, `transport`, `allowedHosts`, `blockPrivateNetworks`, `cardTimeoutMs`, and `requestTimeoutMs`. See the [multi-agent configuration example](client-setup.md#configure-multiple-agents-or-authentication).
 
 CLI flags cannot carry per-agent credentials. Set them in the file or via environment variables your deployment pipeline injects.
 

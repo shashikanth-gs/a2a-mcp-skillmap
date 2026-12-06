@@ -1,19 +1,25 @@
 # Operator Guide
 
+[Client setup](client-setup.md) · [Agent configuration](#agent-configuration) · [Authentication](#authentication) · [Response modes](#response-modes) · [Operational limits](#operational-limits)
+
 ## Transports
 
 The bridge supports two transports, selected via `--transport`:
 
-- **`stdio`** (default): ideal for local MCP clients that spawn the bridge as a child process. Everything runs in-process; no port binding.
-- **`http`**: the bridge listens on the configured port and serves an MCP StreamableHTTP endpoint at `POST /mcp`. Use this when the MCP client lives on a different host, or when you need to terminate TLS at a reverse proxy.
+- **`stdio`** (default) lets the client launch Skillmap as a child process without opening a listener.
+- **`http`** serves a Streamable HTTP endpoint at `/mcp`. Use it when the client connects to a running service.
 
-Stdio has the lowest overhead and is the right choice for single-user tooling. HTTP is the right choice for multi-tenant or networked deployments.
+## Agent configuration
+
+Add each A2A agent to `agents` in the bridge config. Use a base URL or a direct Agent Card URL. An optional `name` sets the prefix in `{name}__{skillId}`. Names must be unique and contain 1–32 ASCII letters, digits, underscores, or hyphens. The card name supplies the prefix when `name` is omitted. The bridge limits tool names to 64 characters and uses hashes to disambiguate collisions and truncated names.
+
+Skillmap requests a 1.0 Agent Card by default and accepts 0.3 cards. Set an agent's `protocolVersion` to `"0.3"` or `"1.0"` to pin it. JSON-RPC is preferred by default. Set `transport: "rest"` on an agent to prefer REST.
+
+Set `cardRefreshMs` or `--card-refresh-ms` to periodically check healthy agents. The default `0` disables those checks. The bridge retries unavailable agents after a partial startup and keeps the last valid card if a refresh fails. Connected stdio and stateful HTTP clients receive a tool list change notification when available tools change.
 
 ## Authentication
 
 ### Inbound (MCP clients calling the bridge)
-
-Only applies when `transport=http`. Configure via `http.inboundAuth`:
 
 The HTTP listener defaults to `127.0.0.1`. Set `http.host` or `--host` to change the bind address. A non-loopback bind requires bearer or API-key authentication. Set `http.allowedHosts` to the exact public Host authorities (including any port) used by your clients or reverse proxy. Browser clients on other origins need their exact origin in `http.allowedOrigins`. Keep the listener on loopback behind a local proxy when possible.
 
@@ -22,11 +28,11 @@ For browser or desktop MCP clients that support form elicitation over HTTP, set 
 ```json
 "http": {
   "port": 3000,
-  "inboundAuth": { "mode": "bearer", "token": "..." }
+  "inboundAuth": { "mode": "bearer", "token": "${MCP_BRIDGE_TOKEN}" }
 }
 ```
 
-`mode` can be `none`, `bearer`, or `api_key`. For `api_key`, set `headerName` (defaults to `X-API-Key`). Credentials are read from config or environment only — they are NOT accepted on the CLI flag surface, to avoid leaking into shell history.
+`mode` can be `none`, `bearer`, or `api_key`. For `api_key`, set `headerName` if you need a header other than `X-API-Key`. Supply credentials through config or environment variables.
 
 ### Outbound (bridge calling A2A agents)
 
@@ -35,22 +41,22 @@ Per-agent in the `agents[]` array:
 ```json
 {
   "url": "https://agent.example.com",
-  "auth": { "mode": "bearer", "token": "..." }
+  "auth": { "mode": "bearer", "token": "${AGENT_API_TOKEN}" }
 }
 ```
 
-When misconfigured (mode = `bearer` or `api_key` without a token), startup logs a structured error and that agent is rejected; other agents continue to load.
+Skillmap sends credentials and custom `headers` only to the origin of the agent URL. Use `allowedHosts` to allow an advertised interface at another hostname and optional port. Requests to that other origin omit configured credentials. Set `blockPrivateNetworks: true` for agents that should only use public endpoints. `cardTimeoutMs` and `requestTimeoutMs` default to 10 and 60 seconds, respectively. Config strings support `${ENV}` and `${ENV:-default}`.
 
 ## Response modes
 
 Every invocation result is shaped through one `ResponseMode` before being handed to the MCP client. Selected via `--response-mode`, env `A2A_MCP_RESPONSE_MODE`, or `responseMode` in the config file. **Default: `artifact`.**
 
-| Mode                                      | Best for                                                                                                         | Multimodal?                         | `structuredContent`?         |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------- |
-| [`artifact`](#artifact-default) (default) | LLM / chat UI consumers that want the agent's content — text, images, audio, files — mapped to native MCP blocks | ✓ text, image, audio, resource_link | —                            |
-| [`structured`](#structured)               | Clients that also need the bridge's metadata (correlation IDs, duration, task ids)                               | — (single text fallback)            | ✓ canonical envelope         |
-| [`compact`](#compact)                     | Bandwidth or token-budget constraints                                                                            | —                                   | —                            |
-| [`raw`](#raw)                             | Debugging, analytics, protocol-aware forwarding                                                                  | —                                   | ✓ canonical envelope + `raw` |
+| Mode                                      | Best for                                                                                                         | Multimodal?                         | `structuredContent`?                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------- |
+| [`artifact`](#artifact-default) (default) | LLM / chat UI consumers that want the agent's content — text, images, audio, files — mapped to native MCP blocks | ✓ text, image, audio, resource_link | Task and session metadata when available |
+| [`structured`](#structured)               | Clients that also need the bridge's metadata (correlation IDs, duration, task ids)                               | — (single text fallback)            | ✓ canonical envelope                     |
+| [`compact`](#compact)                     | Bandwidth or token-budget constraints                                                                            | —                                   | Task and session metadata when available |
+| [`raw`](#raw)                             | Debugging, analytics, protocol-aware forwarding                                                                  | —                                   | ✓ canonical envelope + `raw`             |
 
 The examples below use the `current_time` skill from `examples/sample-agent`, which returns an A2A `Message` whose first part is a text part containing an ISO timestamp. A fifth example at the end shows multimodal payloads.
 
@@ -73,7 +79,11 @@ Example (text part only):
 
 ```json
 {
-  "content": [{ "type": "text", "text": "2026-04-24T00:00:00.000Z" }]
+  "content": [
+    { "type": "text", "text": "2026-04-24T00:00:00.000Z" },
+    { "type": "text", "text": "{\"sessionId\":\"example-context\"}" }
+  ],
+  "structuredContent": { "sessionId": "example-context" }
 }
 ```
 
@@ -269,7 +279,7 @@ telemetry.subscribe((event) => {
 
 ## Retry & resilience
 
-Agent card resolution retries with exponential backoff (`retry.maxAttempts` × `retry.initialDelayMs × 2^(n-1)` plus ±10% jitter). Failures after the retry budget terminate startup with a non-zero exit — if one agent of many fails, the rest continue; if zero agents resolve, the bridge exits.
+Agent Card discovery retries with exponential backoff. Set `retry.maxAttempts` and `retry.initialDelayMs` to tune it. Startup succeeds when at least one agent resolves. Use `--require-all` to fail startup if any configured agent remains unavailable.
 
 ## Session continuity
 
@@ -291,13 +301,13 @@ The sync budget (`--sync-budget-ms`, default 30 000 ms) controls how long the br
 
 1. The bridge returns a `taskId` immediately with a `text/plain` artifact explaining the task is in flight.
 2. The original A2A dispatch continues in the background. When it settles, the bridge updates the task store.
-3. `task_status` and `task_result` actively re-query the remote agent (via `tasks/get`) and wait up to the sync budget before responding — this prevents the LLM from polling in a tight loop and gives the agent time to finish.
+3. `task_status` and `task_result` read active stream updates or query the remote agent with `tasks/get`. A running task may wait up to the sync budget for an update.
 
 **Choosing a budget:**
 
 - **Short budget (5–10 s):** Best for interactive UIs where perceived latency matters. The LLM gets a task handle quickly and can inform the user that work is in progress.
 - **Long budget (30–60 s):** Best for batch/autonomous workflows where you'd rather get the answer inline than manage polling.
-- **Zero (disabled):** The bridge waits indefinitely for the agent. Use only when you trust the agent to respond in bounded time.
+- **Zero:** The bridge waits for the original call without applying a sync budget. Agent request deadlines still apply.
 
 ## Waiting and retention
 
@@ -319,14 +329,11 @@ The CLI handle returned by `runCli` exposes `stop()`. When running as a process:
 - stdio: close STDIN from the client side.
 - http: SIGINT / SIGTERM — wire your own signal handler via the SDK API if you need custom teardown.
 
-## Reference performance
+## Operational limits
 
-Measured on a 2022 M1 MacBook Air, stdio transport, fast-path:
-
-| Metric                 | Value                   |
-| ---------------------- | ----------------------- |
-| p50 invocation latency | ~2 ms                   |
-| p95 invocation latency | ≤ 25 ms                 |
-| HTTP throughput        | ≥ 200 req/s (stateless) |
-
-These are the baselines the CI performance gate enforces. Production numbers depend on the A2A agent's response time, which is outside the bridge's control.
+- Task and stateful HTTP connection records live in memory. A bridge restart clears those records. The remote agent maintains conversation context.
+- Drain active tasks before changing an agent's advertised endpoint, protocol binding, version, or tenant. Existing subscriptions keep their connection while later task operations use the refreshed route.
+- Remote cancellation requires the agent's task ID. A task on a non-streaming agent may first need to acknowledge that ID.
+- OAuth, mTLS, and gRPC are outside the built-in transports and authentication schemes.
+- The bridge projects a subset of JSON Schema draft-07. OpenTelemetry setup requires a programmatically registered tracer and the optional `@opentelemetry/api` peer dependency.
+- Native a2a-wrapper integrations use the Skillmap version pinned by the wrapper. The wrapper must also pass the per-agent `name` to use that name as the tool prefix.
