@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 import { Command, Option } from 'commander';
 import { loadConfig, ConfigLoadError } from '../config/loader.js';
 import type { RawConfig } from '../config/loader.js';
-import { createLogger } from '../core/logger.js';
 import { createBridge } from '../core/create-bridge.js';
 import { createLogger } from '../core/logger.js';
 import { DefaultA2ADispatcher } from '../a2a/dispatcher.js';

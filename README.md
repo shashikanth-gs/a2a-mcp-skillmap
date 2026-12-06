@@ -13,15 +13,13 @@
 [![node](https://img.shields.io/node/v/a2a-mcp-skillmap.svg)](https://nodejs.org)
 [![license](https://img.shields.io/github/license/shashikanth-gs/a2a-mcp-skillmap.svg)](LICENSE)
 
-**Turn any A2A agent into a first-class MCP tool server — with zero glue code.**
+**Expose A2A agent skills as MCP tools.**
 
 Point it at one or more [A2A](https://a2aproject.org) agent URLs and it resolves their skill cards, projects every skill as an [MCP](https://modelcontextprotocol.io) tool, and serves the result over stdio or HTTP. Your MCP client sees ordinary tools; the bridge handles everything behind the scenes — validation, task lifecycle, auth, response shaping.
 
 ```bash
 npx a2a-mcp-skillmap --a2a-url https://agent.example.com
 ```
-
-That's it. No schemas to hand-map, no wrappers to write, no protocol translation to maintain.
 
 ---
 
@@ -30,12 +28,10 @@ That's it. No schemas to hand-map, no wrappers to write, no protocol translation
 | | |
 |---|---|
 | **One tool per skill, not per agent** | Each A2A skill becomes its own MCP tool — `research-agent__search`, `research-agent__summarize`. LLMs pick the right one like any other typed function; no fuzzy "agent-of-many-things" wrapper. |
-| **Token-optimized responses** | The default `artifact` mode strips the A2A envelope and emits only the content — native MCP blocks for text, image, audio, and file. Every token saved is a token the LLM spends on reasoning. |
-| **Sync-fast, async-safe** | Replies within the configured sync budget (default 30 s, tunable via `--sync-budget-ms`) come back inline; anything slower returns a `taskId` and three built-in polling tools — `task_status`, `task_result`, `task_cancel` — that actively re-query the agent before responding. No streaming wiring, no hanging calls. |
-| **Dynamic, not declarative** | Skills added, renamed, or re-typed on the A2A side are picked up on the next refresh. No PR to this project, no hand-written adapter. |
-| **Deterministic by design** | Same agent card in → same MCP tools out. Tool names are pure functions of `(agentId, skillId)`, so client tool-caches stay valid across restarts and deployments. |
+| **Native content blocks** | The default `artifact` mode converts text, images, audio, and file links to MCP content blocks and includes conversation metadata. |
+| **Task lifecycle** | Calls exceeding the sync budget return a `taskId`. Use `task_status` and `task_result` for updates, `task_cancel` to request remote cancellation, and `task_reply` to answer waiting requests. |
+| **Stable tool names** | Configure a unique `agents[].name` for the `{name}__{skillId}` prefix. When omitted, the agent card name supplies the prefix. Long names and collisions use a deterministic hash. |
 | **Pluggable where it matters** | Response projector, tool-naming strategy, storage backends, and auth providers are all swappable interfaces with sensible defaults. |
-| **SDK-first** | Built on the official `@modelcontextprotocol/sdk` and `@a2a-js/sdk` — no hand-rolled JSON-RPC framing. Upstream protocol improvements land here automatically. |
 
 ---
 
@@ -43,9 +39,9 @@ That's it. No schemas to hand-map, no wrappers to write, no protocol translation
 
 - **Two transports**, same engine: stdio for local MCP clients, Streamable HTTP for networked deployments.
 - **Session continuity** — pass a `sessionId` across calls to maintain multi-turn conversations with agents. The bridge handles A2A context/task threading automatically.
-- **Four response modes** — `artifact` (default, multimodal), `structured` (full canonical + metadata), `compact` (≤ 280-char summary), `raw` (byte-equivalent A2A payload). Switch per-deployment. Side-by-side JSON examples in the [operator guide](docs/operator-guide.md#response-modes).
+- **Four response modes** — `artifact` (default, multimodal), `structured` (canonical envelope), `compact` (short summary), and `raw` (A2A artifact data). Each mode returns task and session metadata. See the [operator guide](docs/operator-guide.md#response-modes).
 - **Structured JSON logs** (pino) with automatic correlation IDs tying every log line, every telemetry event, and every OpenTelemetry span to a single tool invocation.
-- **OpenTelemetry**, optional: `setOtelTracer(tracer)` and you get spans around every invocation and agent resolution. Zero runtime cost when unused.
+- **OpenTelemetry** — programmatic integrations can register a tracer with `setOtelTracer(tracer)`.
 - **Graceful startup.** The bridge logs card resolution failures to stderr and serves tools for the agents it can reach. It exits if all agents fail. Set `requireAllAgents: true` in the config or pass `--require-all` to exit if any agent fails.
 
 ---
@@ -71,17 +67,17 @@ When you have more than one agent, need per-agent credentials, or want to serve 
 ```json
 {
   "agents": [
-    { "url": "https://research-agent.example.com" },
+    { "url": "https://research-agent.example.com", "name": "research" },
     {
       "url": "https://compliance-agent.example.com",
       "name": "compliance",
-      "auth": { "mode": "bearer", "token": "..." }
+      "auth": { "mode": "bearer", "token": "${COMPLIANCE_API_TOKEN}" }
     }
   ],
   "transport": "http",
   "http": {
     "port": 3000,
-    "inboundAuth": { "mode": "bearer", "token": "my-mcp-secret" }
+    "inboundAuth": { "mode": "bearer", "token": "${MCP_BRIDGE_TOKEN}" }
   },
   "responseMode": "artifact"
 }
@@ -97,7 +93,7 @@ The bridge sends configured credentials and custom `headers` only to the origin 
 
 Set an optional `name` on an agent to use it as the prefix in `{name}__{skillId}`. Names must be unique, with 1–32 ASCII letters, digits, underscores, or hyphens. Entries without `name` use the card name. The bridge sanitizes and limits tool names to 64 characters, adding a hash when truncating or resolving a collision. The task tools are global.
 
-The bridge loads both agents (each with its own outbound credential), exposes a single HTTP endpoint at `http://localhost:3000/mcp`, and requires MCP clients to authenticate with the `my-mcp-secret` bearer token on the way in.
+With both environment variables set, the bridge serves MCP at `http://127.0.0.1:3000/mcp` and uses `MCP_BRIDGE_TOKEN` to authenticate the MCP client. The compliance agent receives its separate outbound credential on the configured origin.
 
 ### 3. Embed in your own Node app (programmatic SDK)
 
@@ -225,7 +221,7 @@ All external data — agent cards, skill schemas, MCP tool calls — is validate
 
 ## Session continuity (multi-turn conversations)
 
-Every tool response includes a `sessionId`. Pass it back on the next call to maintain conversation context with the same agent — the bridge maps it to the A2A `contextId` and `taskId` so the remote agent sees a continuous thread.
+Successful delegation results and task handles include `structuredContent.sessionId`, the remote A2A `contextId`. Pass it back on the next call to continue the conversation with the same agent.
 
 ```jsonc
 // First call — no sessionId
@@ -239,6 +235,8 @@ Every tool response includes a `sessionId`. Pass it back on the next call to mai
 ```
 
 If a previous task on the same session is still running, the bridge rejects the new call with a `SESSION_TASK_RUNNING` error and tells the LLM to wait or cancel first — preventing race conditions on the agent side.
+
+When the agent returns `input-required`, the result includes `taskId` and a `waiting` object. Call `task_reply` with `{ taskId, message }` for a text answer or `{ taskId, interactionId, optionId }` to choose an advertised option. An `auth-required` result calls for authentication directly with the agent.
 
 ---
 

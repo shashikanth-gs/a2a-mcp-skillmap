@@ -16,6 +16,7 @@ All flags can also be supplied via environment variables or a JSON configuration
 | `--task-retention-ms <ms>` | `A2A_MCP_TASK_RETENTION_MS` | `taskRetentionMs` | `3600000` | Retention from transition to a terminal state. |
 | `--max-tasks <n>` | — | `maxTasks` | `1000` | Maximum tracked tasks. Terminal tasks can be evicted early to admit new tasks. |
 | `--config <path>` | — | — | — | Path to a JSON config file. |
+| `--require-all` | — | `requireAllAgents` | `false` | Fail startup when a configured agent cannot be resolved. |
 | `--log-level <level>` | `A2A_MCP_LOG_LEVEL` | `logging.level` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` \| `fatal` |
 
 ## Additional env vars

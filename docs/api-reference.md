@@ -145,9 +145,9 @@ Validates args against the declared Zod schema before dispatching (Property 6). 
 
 Shapes `CanonicalResult` → `CallToolResult` per `ResponseMode`:
 
-- **`artifact`** (default) — multimodal unwrapping of A2A `parts[]` into native MCP content blocks: `text` parts → text blocks; `file` parts with inline image/audio bytes → `image` / `audio` blocks; `file` parts with a URI → `resource_link` blocks; `data` parts → stringified-JSON text blocks; inline non-media files degrade to `[file: <name>]` placeholders. Parts from all artifacts are flattened in order. No `structuredContent`.
+- **`artifact`** (default) — multimodal unwrapping of A2A parts into native MCP blocks. Parts from all artifacts are flattened in order. Task and session metadata appear in `structuredContent` and in a text block.
 - **`structured`** — full canonical envelope in `structuredContent` + one short text fallback in `content`.
-- **`compact`** — one summary string ≤ 280 chars in `content`; no `structuredContent`.
+- **`compact`** — a short summary in `content` with task and session metadata in `structuredContent`.
 - **`raw`** — every artifact's `data` verbatim in both `content` text and `structuredContent.raw`. Single artifact → data as-is; multi-artifact → JSON array of datas.
 
 See the [operator guide](operator-guide.md#response-modes) for side-by-side JSON examples per mode, including a multimodal example.

@@ -131,7 +131,7 @@ Use it when your client benefits from both the text block and a parseable struct
 
 ### `compact`
 
-One summary string, ≤ 280 chars, in `content`. No `structuredContent`.
+One summary string, up to 280 characters, in `content`, with task and session metadata in `structuredContent`.
 
 ```json
 {
@@ -141,7 +141,7 @@ One summary string, ≤ 280 chars, in `content`. No `structuredContent`.
 }
 ```
 
-Use it when every token/byte matters. The full payload is dropped; you get status + artifact count + skill id and nothing else.
+Use it when the status and artifact count are sufficient.
 
 ### `raw`
 
@@ -197,7 +197,7 @@ A2A_MCP_RESPONSE_MODE=structured npx -y a2a-mcp-skillmap --a2a-url http://localh
 
 ### Logging
 
-Logs are JSON lines on stdout (pino format). Every entry carries a `correlationId` when emitted inside a tool invocation (Property 17). Credentials are redacted via `pino`'s `redact` configuration — they are replaced with `[REDACTED]` at emission time, so they never touch the logging pipeline.
+Logs are JSON lines on stderr. The default level is `info`. Set `logging.level`, `A2A_MCP_LOG_LEVEL` or `--log-level` to change it. Tool-invocation logs include a correlation ID and omit the prompt and arguments.
 
 ### OpenTelemetry
 
