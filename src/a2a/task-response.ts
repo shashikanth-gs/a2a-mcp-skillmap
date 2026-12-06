@@ -113,7 +113,8 @@ function answerArtifacts(task: Task): Record<string, unknown>[] {
     .map(normalizeArtifact);
   if (artifacts.length > 0) return artifacts;
   const message = [...task.history].reverse().find((item) => item.role === Role.ROLE_AGENT);
-  return message ? [normalizeMessage(message)] : [];
+  const fallback = message ?? task.status?.message;
+  return fallback ? [normalizeMessage(fallback)] : [];
 }
 
 export function normalizeRemoteTask(task: Task): A2ADispatchResponse {

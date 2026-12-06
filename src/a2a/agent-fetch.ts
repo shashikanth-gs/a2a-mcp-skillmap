@@ -80,7 +80,7 @@ export function createAgentFetch(
   options: {
     auth?: AgentAuthProvider;
     policy?: AgentConnectionPolicy;
-    kind: 'card' | 'request' | 'stream';
+    kind: 'card' | 'request';
   },
 ): typeof fetch {
   const origin = parseAgentUrl(configuredUrl).origin;

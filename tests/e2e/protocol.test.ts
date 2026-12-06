@@ -38,8 +38,8 @@ describe('A2A protocol negotiation against the real wrapper', () => {
           expect(invocation.headers['a2a-version']).toBe(version);
           expect(invocation.headers.authorization).toBe('Bearer fixture-token');
           expect(invocation.headers['x-tenant']).toBe('fixture-tenant');
-          if (restOnly) expect(invocation.path).toContain(':send');
-          else expect(invocation.path).not.toContain(':send');
+          if (restOnly) expect(invocation.path).toContain('/rest/');
+          else expect(invocation.path).not.toContain('/rest/');
           await expect
             .poll(() => wrapper.events)
             .toContainEqual(

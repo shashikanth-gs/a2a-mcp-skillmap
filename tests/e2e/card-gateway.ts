@@ -1,9 +1,13 @@
 import { once } from 'node:events';
 import { createServer, request as requestHttp, type IncomingHttpHeaders } from 'node:http';
 
-export async function startCardGateway(wrapperUrl: string, options: { restOnly?: boolean } = {}) {
+export async function startCardGateway(
+  wrapperUrl: string,
+  options: { restOnly?: boolean; breakFirstStream?: boolean } = {},
+) {
   const requests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
   let gatewayUrl = '';
+  let interrupted = false;
   const gateway = createServer((request, response) => {
     const path = request.url ?? '/';
     requests.push({ path, headers: request.headers });
@@ -42,7 +46,25 @@ export async function startCardGateway(wrapperUrl: string, options: { restOnly?:
       },
       (forwarded) => {
         response.writeHead(forwarded.statusCode ?? 502, forwarded.headers);
-        forwarded.pipe(response);
+        if (
+          !options.breakFirstStream ||
+          interrupted ||
+          !forwarded.headers['content-type']?.includes('text/event-stream')
+        ) {
+          forwarded.pipe(response);
+          return;
+        }
+        // Forward the first event so the bridge has the task ID, then end this subscription.
+        interrupted = true;
+        let event = '';
+        forwarded.setEncoding('utf8');
+        forwarded.on('data', (chunk: string) => {
+          event += chunk;
+          if (!event.includes('\n\n')) return;
+          forwarded.pause();
+          response.end(event);
+          forwarded.destroy();
+        });
       },
     );
     upstream.on('error', (error) => response.destroy(error));

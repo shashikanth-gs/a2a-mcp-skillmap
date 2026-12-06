@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Role, type AgentCard, type Part } from '@a2a-js/sdk';
+import { Role, type AgentCard, type Part, type SendMessageRequest } from '@a2a-js/sdk';
 import {
   ClientFactory,
   JsonRpcTransportFactory,
@@ -28,6 +28,7 @@ import { startClientSpan } from '../core/telemetry.js';
 import { defaultAgentCardFetcher, prepareAgentCard } from './agent-resolver.js';
 import { createAgentFetch } from './agent-fetch.js';
 import { normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
+import { dispatchStreaming } from './stream-dispatch.js';
 
 export interface DispatcherPropagation {
   /** Forward the caller's W3C trace context. Defaults to true. */
@@ -57,7 +58,16 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
     this.agents = new Map(options.agents?.map((agent) => [agent.url, agent]));
     this.clientFactory =
       options.clientFactory ??
-      ((url, auth) => createClient(url, auth, this.agents.get(url), this.cards.get(url)));
+      (async (url, auth) => {
+        const policy = this.agents.get(url);
+        let card = this.cards.get(url);
+        if (!card) {
+          const fetched = await defaultAgentCardFetcher(url, auth, policy);
+          card = this.cards.get(url) ?? prepareAgentCard(fetched.raw, url, fetched.cardUrl, policy);
+          this.cards.set(url, card);
+        }
+        return createClient(url, auth, policy, card);
+      });
     this.propagation = options.propagation ?? {};
     this.log = options.logger ?? createLogger({ destination: process.stderr });
   }
@@ -92,29 +102,41 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
       ...(propagated ? { propagated_metadata: propagated } : {}),
     };
 
+    const request: SendMessageRequest = {
+      tenant: '',
+      message: {
+        messageId: randomUUID(),
+        role: Role.ROLE_USER,
+        parts: buildParts(params),
+        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+        contextId: params.contextId ?? '',
+        taskId: params.a2aTaskId ?? '',
+        extensions: [],
+        referenceTaskIds: [],
+      },
+      configuration: undefined,
+      metadata: undefined,
+    };
     try {
-      const result = await runWithOutboundTrace(carrier, () =>
-        client.sendMessage(
-          {
-            tenant: '',
-            message: {
-              messageId: randomUUID(),
-              role: Role.ROLE_USER,
-              parts: buildParts(params),
-              metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-              contextId: params.contextId ?? '',
-              taskId: params.a2aTaskId ?? '',
-              extensions: [],
-              referenceTaskIds: [],
-            },
-            configuration: undefined,
-            metadata: undefined,
-          },
-          { signal: params.signal },
-        ),
-      );
+      const result = await runWithOutboundTrace(carrier, async () => {
+        if (this.cards.get(params.agentUrl)?.capabilities?.streaming) {
+          return dispatchStreaming(
+            client,
+            request,
+            params,
+            params.onProgress ??
+              ((message) => {
+                this.log.info(
+                  { correlationId: params.correlationId, statusMessage: message },
+                  'A2A progress',
+                );
+              }),
+          );
+        }
+        return normalizeRemoteResult(await client.sendMessage(request, { signal: params.signal }));
+      });
       span.end();
-      return normalizeRemoteResult(result);
+      return result;
     } catch (error) {
       span.end(error);
       const code = isJsonRpcError(error) ? String(error.envelopeCode) : 'A2A_PROTOCOL_ERROR';
@@ -196,14 +218,10 @@ function buildParts(params: Parameters<A2ADispatcher['dispatch']>[0]): Part[] {
 
 async function createClient(
   agentUrl: string,
-  auth?: AgentAuthProvider,
-  policy?: AgentConnectionPolicy,
-  card?: AgentCard,
+  auth: AgentAuthProvider | undefined,
+  policy: AgentConnectionPolicy | undefined,
+  card: AgentCard,
 ): Promise<Client> {
-  if (!card) {
-    const { raw, cardUrl } = await defaultAgentCardFetcher(agentUrl, auth, policy);
-    card = prepareAgentCard(raw, agentUrl, cardUrl, policy);
-  }
   const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'request' });
   const legacyCompat = { enabled: true };
   return new ClientFactory({
