@@ -33,14 +33,78 @@ function stubClient(response: SendMessageResult | undefined): Client {
 }
 
 describe('DefaultA2ADispatcher', () => {
-  it('maps a running task to an acknowledged task handle', async () => {
-    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => stubClient(running) });
-    await expect(dispatcher.dispatch(args)).resolves.toEqual({
-      kind: 'task-handle',
-      a2aTaskId: 'remote-1',
-      contextId: 'remote-context',
-      statusMessage: undefined,
+  it('sends without blocking and follows a running task with tasks/get', async () => {
+    const working = (text: string) =>
+      Task.fromJSON({
+        id: 'remote-1',
+        contextId: 'remote-context',
+        status: {
+          state: 'TASK_STATE_WORKING',
+          message: { role: 'ROLE_AGENT', parts: [{ text }] },
+        },
+      });
+    const polls = [working('step 1'), working('step 1'), working('step 2'), completed];
+    const sendMessage = vi.fn(async () => running);
+    const getTask = vi.fn(async () => polls.shift());
+    const dispatcher = new DefaultA2ADispatcher({
+      clientFactory: () => ({ sendMessage, getTask }) as unknown as Client,
     });
+    const acknowledged: unknown[] = [];
+    const progress: string[] = [];
+    await expect(
+      dispatcher.dispatch({
+        ...args,
+        onAcknowledged: (handle) => acknowledged.push(handle),
+        onProgress: (text) => progress.push(text),
+      }),
+    ).resolves.toMatchObject({ kind: 'final', a2aTaskId: 'remote-2' });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({ returnImmediately: true }),
+      }),
+      expect.any(Object),
+    );
+    expect(getTask).toHaveBeenCalledTimes(4);
+    expect(acknowledged[0]).toMatchObject({ a2aTaskId: 'remote-1', streaming: true });
+    expect(progress).toEqual(['step 1', 'step 2']);
+  });
+
+  it('stops following when the caller aborts', async () => {
+    const controller = new AbortController();
+    const getTask = vi.fn(async () => running);
+    const dispatcher = new DefaultA2ADispatcher({
+      clientFactory: () => ({ sendMessage: async () => running, getTask }) as unknown as Client,
+    });
+    const pending = dispatcher.dispatch({
+      ...args,
+      signal: controller.signal,
+      onAcknowledged: () => controller.abort(),
+    });
+    await expect(pending).resolves.toMatchObject({ kind: 'error', code: 'A2A_PROTOCOL_ERROR' });
+    expect(getTask).not.toHaveBeenCalled();
+  });
+
+  it('returns the running task when the agent cannot be polled', async () => {
+    vi.useFakeTimers();
+    try {
+      const getTask = vi.fn(async () => {
+        throw new Error('unreachable');
+      });
+      const dispatcher = new DefaultA2ADispatcher({
+        clientFactory: () => ({ sendMessage: async () => running, getTask }) as unknown as Client,
+      });
+      const pending = dispatcher.dispatch(args);
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toEqual({
+        kind: 'task-handle',
+        a2aTaskId: 'remote-1',
+        contextId: 'remote-context',
+        statusMessage: undefined,
+      });
+      expect(getTask).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('maps a completed task with multimodal artifacts', async () => {
@@ -98,7 +162,7 @@ describe('DefaultA2ADispatcher', () => {
   });
 
   it('passes agent credentials to the client factory and caches by URL', async () => {
-    const clientFactory = vi.fn(() => stubClient(running));
+    const clientFactory = vi.fn(() => stubClient(completed));
     const dispatcher = new DefaultA2ADispatcher({ clientFactory });
     const auth = { applyAuth: () => {}, redactedDescription: () => 'none' };
     await dispatcher.dispatch({ ...args, auth });
@@ -196,9 +260,13 @@ describe('A2A task operations', () => {
     });
   });
 
-  it('sends structured decisions as an A2A data part', async () => {
-    const reply = { interactionId: 'choice', optionId: 'no' };
-    const sendMessage = vi.fn(async () => task);
+  it('sends a reply as text and data parts of a message on the same task', async () => {
+    const done = Task.fromJSON({
+      id: 'remote',
+      contextId: 'session',
+      status: { state: 'TASK_STATE_COMPLETED' },
+    });
+    const sendMessage = vi.fn(async () => done);
     const dispatcher = new DefaultA2ADispatcher({
       clientFactory: () => ({ sendMessage }) as unknown as Client,
     });
@@ -207,17 +275,79 @@ describe('A2A task operations', () => {
       skillId: 'job',
       args: {},
       contextId: task.contextId,
-      reply,
+      reply: { message: 'blue', data: { choice: 2 } },
     });
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         message: expect.objectContaining({
-          parts: [expect.objectContaining({ content: { $case: 'data', value: reply } })],
+          parts: [
+            expect.objectContaining({ content: { $case: 'text', value: 'blue' } }),
+            expect.objectContaining({ content: { $case: 'data', value: { choice: 2 } } }),
+          ],
           contextId: 'session',
           taskId: 'remote',
         }),
       }),
       expect.any(Object),
     );
+  });
+
+  it('reads the task when a reply is answered with a message', async () => {
+    const receipt = Message.fromJSON({ messageId: 'r', role: 'ROLE_AGENT', parts: [] });
+    const done = Task.fromJSON({
+      id: 'remote',
+      contextId: 'session',
+      status: { state: 'TASK_STATE_COMPLETED' },
+      artifacts: [{ artifactId: 'a', parts: [{ text: 'finished' }] }],
+    });
+    const getTask = vi.fn(async () => done);
+    const dispatcher = new DefaultA2ADispatcher({
+      clientFactory: () => ({ sendMessage: async () => receipt, getTask }) as unknown as Client,
+    });
+    await expect(
+      dispatcher.dispatch({ ...params, skillId: 'job', args: {}, reply: { message: 'go' } }),
+    ).resolves.toMatchObject({
+      kind: 'final',
+      artifacts: [{ data: { parts: [{ kind: 'text', text: 'finished' }] } }],
+    });
+    expect(getTask).toHaveBeenCalledWith({ id: 'remote', tenant: '' }, expect.any(Object));
+  });
+
+  it('keeps following while a reply still shows the request it answered', async () => {
+    const asking = Task.fromJSON({
+      id: 'remote',
+      contextId: 'session',
+      status: {
+        state: 'TASK_STATE_INPUT_REQUIRED',
+        message: { messageId: 'question-1', role: 'ROLE_AGENT', parts: [{ text: 'Which?' }] },
+      },
+    });
+    const done = Task.fromJSON({
+      id: 'remote',
+      contextId: 'session',
+      status: { state: 'TASK_STATE_COMPLETED' },
+    });
+    const getTask = vi.fn(async () => done);
+    const dispatcher = new DefaultA2ADispatcher({
+      clientFactory: () => ({ sendMessage: async () => asking, getTask }) as unknown as Client,
+    });
+    await expect(
+      dispatcher.dispatch({
+        ...params,
+        skillId: 'job',
+        args: {},
+        reply: { message: 'this one' },
+        replyMessageId: 'question-1',
+      }),
+    ).resolves.toMatchObject({ kind: 'final' });
+    await expect(
+      dispatcher.dispatch({
+        ...params,
+        skillId: 'job',
+        args: {},
+        reply: { message: 'this one' },
+        replyMessageId: 'an-older-question',
+      }),
+    ).resolves.toMatchObject({ kind: 'task-handle', state: 'input-required' });
   });
 });

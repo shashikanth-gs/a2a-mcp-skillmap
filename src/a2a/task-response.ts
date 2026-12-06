@@ -10,13 +10,6 @@ import {
 import type { A2ADispatchResponse } from '../core/invocation-runtime.js';
 import type { WaitingRequest } from '../types/index.js';
 
-export const TRACE_EXTENSION_URI = 'urn:x-a2a:trace:v1';
-const DELIVERY_RESULT_META_KEY = 'urn:a2a-wrapper:delivery-result:v1';
-
-export function isDeliveryReceipt(result: SendMessageResult | undefined): boolean {
-  return !!result && 'messageId' in result && !!result.metadata?.[DELIVERY_RESULT_META_KEY];
-}
-
 function normalizePart(part: Part): Record<string, unknown>[] {
   const metadata = part.metadata ? { metadata: part.metadata } : {};
   const content = part.content;
@@ -68,58 +61,32 @@ export function statusText(message?: Message): string | undefined {
   );
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function extractWaitingRequest(
-  message: Message | undefined,
-  text: string | undefined,
-): WaitingRequest {
-  const payload = (message?.parts ?? [])
-    .flatMap(({ content }) => {
-      const data = content?.$case === 'data' ? record(content.value) : undefined;
-      return data ? [data] : [];
-    })
-    .find((data) => typeof data.interactionId === 'string' && record(data.interaction));
-  const interaction = record(payload?.interaction);
-  const subject = record(interaction?.subject);
-  const options = Array.isArray(interaction?.options)
-    ? interaction.options.flatMap((value: unknown) => {
-        const option = record(value);
-        if (typeof option?.id !== 'string') return [];
-        return [
-          {
-            id: option.id,
-            ...(typeof option.label === 'string' ? { label: option.label } : {}),
-            ...(typeof option.kind === 'string' ? { kind: option.kind } : {}),
-          },
-        ];
-      })
-    : undefined;
+/**
+ * The request that paused a task, exactly as A2A carries it: the status
+ * message of an `input-required` or `auth-required` task. The bridge passes
+ * the text and the parts through and does not interpret them.
+ */
+function waitingRequest(message: Message | undefined, text: string | undefined): WaitingRequest {
   return {
     ...(text !== undefined ? { message: text } : {}),
     ...(message?.parts ? { parts: message.parts.flatMap(normalizePart) } : {}),
-    ...(typeof payload?.interactionId === 'string' ? { interactionId: payload.interactionId } : {}),
-    ...(typeof interaction?.kind === 'string' ? { kind: interaction.kind } : {}),
-    ...(typeof interaction?.title === 'string' ? { title: interaction.title } : {}),
-    ...(options !== undefined ? { options } : {}),
-    ...(subject !== undefined ? { subject } : {}),
-    ...(typeof subject?.risk === 'string' ? { risk: subject.risk } : {}),
-    ...(typeof interaction?.expiresAt === 'string' ? { expiresAt: interaction.expiresAt } : {}),
+    ...(message?.messageId ? { messageId: message.messageId } : {}),
   };
 }
 
+/**
+ * The artifacts that hold the answer. An artifact that lists extension URIs
+ * (`Artifact.extensions`) carries data of an A2A extension. The bridge
+ * activates no extensions, so the plain artifacts are the answer; extension
+ * artifacts are used only when a task has nothing else to offer.
+ */
 function answerArtifacts(task: Task): Record<string, unknown>[] {
-  const artifacts = task.artifacts
-    .filter((item) => !item.extensions?.includes(TRACE_EXTENSION_URI))
-    .map(normalizeArtifact);
-  if (artifacts.length > 0) return artifacts;
+  const plain = task.artifacts.filter((item) => !item.extensions?.length);
+  if (plain.length > 0) return plain.map(normalizeArtifact);
   const message = [...task.history].reverse().find((item) => item.role === Role.ROLE_AGENT);
   const fallback = message ?? task.status?.message;
-  return fallback ? [normalizeMessage(fallback)] : [];
+  if (fallback) return [normalizeMessage(fallback)];
+  return task.artifacts.map(normalizeArtifact);
 }
 
 export function normalizeRemoteTask(task: Task): A2ADispatchResponse {
@@ -161,7 +128,7 @@ export function normalizeRemoteTask(task: Task): A2ADispatchResponse {
         ...identity,
         statusMessage,
         state: state === TaskState.TASK_STATE_INPUT_REQUIRED ? 'input-required' : 'auth-required',
-        waiting: extractWaitingRequest(message, statusMessage),
+        waiting: waitingRequest(message, statusMessage),
       };
     default:
       return { kind: 'task-handle', ...identity, statusMessage };

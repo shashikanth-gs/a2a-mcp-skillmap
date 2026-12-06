@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { lookup } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { Agent } from 'undici';
@@ -67,6 +68,16 @@ export function validateAgentEndpoint(
   return url;
 }
 
+const noRequestDeadline = new AsyncLocalStorage<true>();
+
+/**
+ * Run an A2A call whose response may legitimately take as long as the task
+ * (a blocking `message/send`). Only the caller's abort signal ends it.
+ */
+export function runWithoutRequestDeadline<T>(run: () => Promise<T>): Promise<T> {
+  return noRequestDeadline.run(true, run);
+}
+
 function safeConnectionError(error: unknown, signal: AbortSignal): Error {
   if (signal.aborted) {
     return new Error(
@@ -96,9 +107,21 @@ export function createAgentFetch(
     const request = input instanceof Request ? input : undefined;
     const timeoutMs =
       kind === 'card' ? (policy?.cardTimeoutMs ?? 10_000) : (policy?.requestTimeoutMs ?? 60_000);
-    const deadline = AbortSignal.timeout(timeoutMs);
+    // The limit covers one request up to its complete response. Two calls
+    // outlive it by design: a blocking send (no limit) and an event stream
+    // (limited until the response starts, then open for the life of the task).
+    const deadline = new AbortController();
+    const timer = noRequestDeadline.getStore()
+      ? undefined
+      : setTimeout(
+          () => deadline.abort(new DOMException('The request timed out', 'TimeoutError')),
+          timeoutMs,
+        );
+    timer?.unref();
     const requestSignal = init?.signal ?? request?.signal;
-    const signal = requestSignal ? AbortSignal.any([requestSignal, deadline]) : deadline;
+    const signal = requestSignal
+      ? AbortSignal.any([requestSignal, deadline.signal])
+      : deadline.signal;
     const originalHeaders = new Headers(init?.headers ?? request?.headers);
     const trace = currentOutboundTrace();
     let next = initial;
@@ -138,8 +161,10 @@ export function createAgentFetch(
         const target = redirects > 0 ? next.href : input;
         response = await fetch(target, fetchOptions);
       } catch (error) {
+        clearTimeout(timer);
         throw safeConnectionError(error, signal);
       }
+      if (response.headers.get('content-type')?.includes('text/event-stream')) clearTimeout(timer);
 
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
       await response.body?.cancel();

@@ -293,14 +293,14 @@ describe('BridgeEngine async remote lifecycle', () => {
     );
     const started = tracked(await engine.callTool(tool, {}));
     const args = { taskId: started.taskId };
-    const waiting = await engine.callTool('task_cancel', args);
-    expect(waiting.structuredContent).toMatchObject({ taskState: 'running' });
+    const cancelling = engine.callTool('task_cancel', args);
+    await Promise.resolve();
     expect(cancelTask).not.toHaveBeenCalled();
 
     acknowledge?.(task);
-    await expect
-      .poll(() => engine.callTool('task_status', args))
-      .toMatchObject({ structuredContent: { taskState: 'cancelled' } });
+    await expect(cancelling).resolves.toMatchObject({
+      structuredContent: { taskState: 'cancelled' },
+    });
     expect(cancelTask).toHaveBeenCalledOnce();
 
     dispatch.resolve(completed);
@@ -360,12 +360,82 @@ describe('BridgeEngine async remote lifecycle', () => {
     expect(cancelTask).toHaveBeenCalledOnce();
   });
 
+  it('aborts the request of a task the agent never acknowledged when it is cancelled', async () => {
+    const dispatch = deferredResponse();
+    let signal: AbortSignal | undefined;
+    const cancelTask = vi.fn(async () => cancelled);
+    const { engine } = await makeBridge(
+      {
+        dispatch: (params) => {
+          signal = params.signal;
+          return dispatch.promise;
+        },
+        cancelTask,
+      },
+      { syncBudgetMs: 1 },
+    );
+    const started = tracked(await engine.callTool(tool, {}));
+    const args = { taskId: started.taskId };
+    expect(signal?.aborted).toBe(false);
+    const result = await engine.callTool('task_cancel', args);
+    expect(result.structuredContent).toMatchObject({ taskState: 'cancelled' });
+    expect(signal?.aborted).toBe(true);
+    expect(cancelTask).not.toHaveBeenCalled();
+
+    // The late outcome of the aborted request does not revive the task.
+    dispatch.resolve(completed);
+    await dispatch.promise;
+    await expect(engine.callTool('task_result', args)).resolves.toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: 'TASK_CANCELLED' } },
+    });
+  });
+
+  it('aborts the followed request once an acknowledged task is cancelled', async () => {
+    let signal: AbortSignal | undefined;
+    const { engine } = await makeBridge(
+      {
+        dispatch: (params) => {
+          signal = params.signal;
+          params.onAcknowledged?.({ ...task, streaming: true });
+          return new Promise(() => {});
+        },
+        cancelTask: async () => cancelled,
+      },
+      { syncBudgetMs: 1 },
+    );
+    const started = tracked(await engine.callTool(tool, {}));
+    await engine.callTool('task_cancel', { taskId: started.taskId });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('sends no progress for a call after its result was returned', async () => {
+    let emit: ((message: string) => void) | undefined;
+    const onProgress = vi.fn();
+    const { engine } = await makeBridge(
+      {
+        dispatch: (params) => {
+          emit = params.onProgress;
+          emit?.('before the result');
+          return new Promise(() => {});
+        },
+      },
+      { syncBudgetMs: 1 },
+    );
+    tracked(await engine.callTool(tool, {}, { onProgress }));
+    emit?.('after the result');
+    expect(onProgress.mock.calls).toEqual([['before the result']]);
+  });
+
   it('distinguishes input, authentication and invalid replies', async () => {
-    const interaction = { interactionId: 'choice', options: [{ id: 'no' }], kind: 'permission' };
     const dispatch = vi
       .fn<A2ADispatcher['dispatch']>()
-      .mockResolvedValueOnce({ ...task, state: 'auth-required', waiting: { kind: 'auth' } })
-      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: interaction })
+      .mockResolvedValueOnce({ ...task, state: 'auth-required', waiting: { message: 'Sign in' } })
+      .mockResolvedValueOnce({
+        ...task,
+        state: 'input-required',
+        waiting: { message: 'Which one?', messageId: 'question-1' },
+      })
       .mockResolvedValueOnce(completed);
     const { engine } = await makeBridge({ dispatch }, { syncBudgetMs: 0 });
 
@@ -376,23 +446,22 @@ describe('BridgeEngine async remote lifecycle', () => {
     expect(dispatch).toHaveBeenCalledOnce();
 
     const input = tracked(await engine.callTool(tool, {}));
-    const invalid = await engine.callTool('task_reply', {
-      taskId: input.taskId,
-      interactionId: 'stale',
-      optionId: 'no',
-    });
-    expect(invalid.structuredContent).toMatchObject({ error: { code: 'TASK_INVALID_OPTION' } });
+    for (const invalid of [{}, { message: '  ' }, { data: [1] }, { message: 'ok', data: 'no' }]) {
+      const rejected = await engine.callTool('task_reply', { taskId: input.taskId, ...invalid });
+      expect(rejected.structuredContent).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+    }
     const reply = await engine.callTool('task_reply', {
       taskId: input.taskId,
-      interactionId: 'choice',
-      optionId: 'no',
+      message: 'the second',
+      data: { choice: 2 },
     });
     expect(reply.structuredContent).toMatchObject({ taskId: input.taskId, taskState: 'completed' });
     expect(dispatch).toHaveBeenLastCalledWith(
       expect.objectContaining({
         contextId: 'remote-context',
         a2aTaskId: 'remote',
-        reply: { interactionId: 'choice', optionId: 'no' },
+        reply: { message: 'the second', data: { choice: 2 } },
+        replyMessageId: 'question-1',
       }),
     );
   });
@@ -405,7 +474,11 @@ describe('BridgeEngine async remote lifecycle', () => {
         code: 'A2A_GET_TASK_FAILED',
         message: 'short interruption',
       })
-      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } });
+      .mockResolvedValueOnce({
+        ...task,
+        state: 'input-required',
+        waiting: { message: 'A question' },
+      });
     const { engine } = await makeBridge(
       { dispatch: async () => task, getTask },
       { syncBudgetMs: 0 },
@@ -423,7 +496,11 @@ describe('BridgeEngine async remote lifecycle', () => {
     const onProgress = vi.fn();
     const dispatch = vi
       .fn<A2ADispatcher['dispatch']>()
-      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } })
+      .mockResolvedValueOnce({
+        ...task,
+        state: 'input-required',
+        waiting: { message: 'A question' },
+      })
       .mockImplementationOnce(({ onAcknowledged, onProgress: emitProgress }) => {
         onAcknowledged?.({ ...task, streaming: true, statusMessage: 'reply underway' });
         emitProgress?.('reply underway');
@@ -449,7 +526,11 @@ describe('BridgeEngine async remote lifecycle', () => {
     const cancelTask = vi.fn(async () => cancelled);
     const dispatch = vi
       .fn<A2ADispatcher['dispatch']>()
-      .mockResolvedValueOnce({ ...task, state: 'input-required', waiting: { kind: 'question' } })
+      .mockResolvedValueOnce({
+        ...task,
+        state: 'input-required',
+        waiting: { message: 'A question' },
+      })
       .mockImplementationOnce(
         ({ signal }) =>
           new Promise((_resolve, reject) => {

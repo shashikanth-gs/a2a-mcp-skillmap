@@ -6,17 +6,12 @@ import type {
   A2ADispatchResponse,
   A2ADispatchTaskHandle,
 } from '../core/invocation-runtime.js';
-import {
-  normalizeRemoteResult,
-  normalizeRemoteTask,
-  isDeliveryReceipt,
-  TRACE_EXTENSION_URI,
-} from './task-response.js';
+import { isAnsweredRequest, resolveReplyMessage } from './poll-dispatch.js';
+import { normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
 
 type DispatchRequest = Parameters<A2ADispatcher['dispatch']>[0];
 
 function mergeArtifact(artifacts: Artifact[], artifact: Artifact, append: boolean): void {
-  if (artifact.extensions?.includes(TRACE_EXTENSION_URI)) return;
   const index = artifacts.findIndex(({ artifactId }) => artifactId === artifact.artifactId);
   if (index === -1) {
     artifacts.push(artifact);
@@ -66,10 +61,16 @@ export async function dispatchStreaming(
       for await (const { payload } of events) {
         if (!payload) continue;
         if (payload.$case === 'message') {
-          if (params.reply && resumeId && isDeliveryReceipt(payload.value)) {
-            return normalizeRemoteTask(await client.getTask({ id: resumeId, tenant: '' }, options));
-          }
-          return normalizeRemoteResult(payload.value);
+          if (!(params.reply && resumeId)) return normalizeRemoteResult(payload.value);
+          const resolved = await resolveReplyMessage(
+            client,
+            resumeId,
+            payload.value,
+            params.signal,
+          );
+          // The task carries on: follow it on a new subscription.
+          if (resolved.kind === 'task-handle' && !resolved.state) break;
+          return resolved;
         }
         task = applyUpdate(task, payload);
         if (!task?.id) continue;
@@ -77,27 +78,26 @@ export async function dispatchStreaming(
         resumeId = task.id;
         const current = normalizeRemoteTask(task);
         if (params.reply && current.kind === 'task-handle' && current.state === 'input-required') {
-          const oldInteractionId =
-            params.replyInteractionId ??
-            ('interactionId' in params.reply ? params.reply.interactionId : undefined);
-          const original = oldInteractionId
-            ? current.waiting?.interactionId === oldInteractionId
+          // The first snapshot can still show the request that was just answered.
+          const answered = params.replyMessageId
+            ? isAnsweredRequest(current, params)
             : !handle && payload.$case === 'task';
-          // The initial snapshot can still describe the input we just answered.
-          if (original) continue;
+          if (answered) continue;
         }
         if (current.kind !== 'task-handle' || current.state) {
-          // A continuation or resumed stream can end without replaying the
-          // final artifacts. Read the authoritative task in that case.
-          if (
-            current.kind === 'final' &&
-            (params.reply || attempt > 0 || task.artifacts.length === 0)
-          ) {
+          // The task as the agent stores it is the authority on the answer:
+          // a stream can end without replaying artifacts (continuation,
+          // resubscription), and chunked artifacts are assembled by the agent.
+          if (current.kind === 'final') {
             try {
               const latest = normalizeRemoteTask(
                 await client.getTask({ id: task.id, tenant: '' }, options),
               );
-              if (latest.kind === 'final') return latest;
+              if (
+                latest.kind === 'final' &&
+                (latest.artifacts.length > 0 || current.artifacts.length === 0)
+              )
+                return latest;
             } catch {
               // The current stream result remains usable if lookup fails.
             }

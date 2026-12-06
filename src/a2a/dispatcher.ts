@@ -27,8 +27,9 @@ import {
 import { startClientSpan } from '../core/telemetry.js';
 import { defaultAgentCardFetcher, prepareAgentCard } from './agent-resolver.js';
 import { createAgentFetch } from './agent-fetch.js';
-import { isDeliveryReceipt, normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
+import { normalizeRemoteTask } from './task-response.js';
 import { dispatchStreaming } from './stream-dispatch.js';
+import { dispatchPolling } from './poll-dispatch.js';
 
 export interface DispatcherPropagation {
   /** Forward the caller's W3C trace context. Defaults to true. */
@@ -127,30 +128,19 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
       metadata: undefined,
     };
     try {
-      const result = await runWithOutboundTrace(carrier, async () => {
-        if (this.cards.get(params.agentUrl)?.capabilities?.streaming) {
-          return dispatchStreaming(
-            client,
-            request,
-            params,
-            params.onProgress ??
-              ((message) => {
-                this.log.info(
-                  { correlationId: params.correlationId, statusMessage: message },
-                  'A2A progress',
-                );
-              }),
+      const onProgress =
+        params.onProgress ??
+        ((message: string) => {
+          this.log.info(
+            { correlationId: params.correlationId, statusMessage: message },
+            'A2A progress',
           );
-        }
-        const options = { signal: params.signal };
-        const response = await client.sendMessage(request, options);
-        if (params.reply && params.a2aTaskId && isDeliveryReceipt(response)) {
-          return normalizeRemoteTask(
-            await client.getTask({ id: params.a2aTaskId, tenant: '' }, options),
-          );
-        }
-        return normalizeRemoteResult(response);
-      });
+        });
+      const result = await runWithOutboundTrace(carrier, () =>
+        this.cards.get(params.agentUrl)?.capabilities?.streaming
+          ? dispatchStreaming(client, request, params, onProgress)
+          : dispatchPolling(client, request, params, onProgress),
+      );
       span.end();
       return result;
     } catch (error) {
@@ -223,8 +213,14 @@ function buildParts(params: Parameters<A2ADispatcher['dispatch']>[0]): Part[] {
   });
   const text = (value: string) => part({ $case: 'text', value });
   const data = (value: Record<string, unknown>) => part({ $case: 'data', value });
-  if (params.reply)
-    return ['message' in params.reply ? text(params.reply.message) : data(params.reply)];
+  if (params.reply) {
+    // A reply is an ordinary A2A message on the same task: text and/or data parts.
+    const { message, data: payload } = params.reply;
+    return [
+      ...(message !== undefined ? [text(message)] : []),
+      ...(payload !== undefined ? [data(payload)] : []),
+    ];
+  }
   if (params.fallback) {
     const message = params.args['message'];
     return [text(typeof message === 'string' ? message : JSON.stringify(params.args))];

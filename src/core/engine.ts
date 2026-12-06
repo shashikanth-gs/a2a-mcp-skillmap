@@ -265,11 +265,10 @@ export class BridgeEngine {
       mk(TASK_CANCEL_TOOL, 'Cancel a running or waiting agent task by its bridge taskId.'),
       mk(
         TASK_REPLY_TOOL,
-        'Reply to an input-required task. Provide message for a text answer, or interactionId and optionId for an explicit option. Authentication takes place outside the bridge.',
+        'Reply to a task that is waiting for input (taskState "input-required"). The reply is sent to the agent as a message on the same task. Provide message for a text answer, data for a structured JSON answer, or both. Read the waiting request in the result (waiting.message, waiting.parts) to see what the agent asks for. Authentication (taskState "auth-required") takes place outside the bridge.',
         schema.extend({
           message: z.string().min(1).optional(),
-          interactionId: z.string().min(1).optional(),
-          optionId: z.string().min(1).optional(),
+          data: z.record(z.string(), z.unknown()).optional(),
         }),
       ),
     ];
@@ -317,36 +316,23 @@ export class BridgeEngine {
           : error('TASK_NOT_WAITING_FOR_INPUT', 'Task is not accepting a reply');
       }
 
-      const { optionId, interactionId, message } = args;
-      let reply: TaskReply;
+      const { message, data } = args;
+      const hasMessage = typeof message === 'string' && message.trim() !== '';
+      const hasData = typeof data === 'object' && data !== null && !Array.isArray(data);
       if (
-        typeof message === 'string' &&
-        message.trim() &&
-        optionId === undefined &&
-        interactionId === undefined
+        (!hasMessage && !hasData) ||
+        (message !== undefined && !hasMessage) ||
+        (data !== undefined && !hasData)
       ) {
-        reply = { message };
-      } else if (
-        typeof optionId === 'string' &&
-        typeof interactionId === 'string' &&
-        message === undefined
-      ) {
-        if (
-          interactionId !== task.waiting?.interactionId ||
-          !task.waiting.options?.some((option) => option.id === optionId)
-        ) {
-          return error(
-            'TASK_INVALID_OPTION',
-            'The option does not belong to the current input request',
-          );
-        }
-        reply = { optionId, interactionId };
-      } else {
         return error(
           'VALIDATION_FAILED',
-          'Provide either a message, or an interactionId and optionId',
+          'Provide a message (text), data (a JSON object), or both',
         );
       }
+      const reply: TaskReply = {
+        ...(hasMessage ? { message: message as string } : {}),
+        ...(hasData ? { data: data as Record<string, unknown> } : {}),
+      };
       try {
         const updated = await this.runtime.reply(task, reply, ctx.correlationId, {
           syncBudgetMs: this.syncBudgetMs,
@@ -428,7 +414,7 @@ export class BridgeEngine {
         current.updatedAt !== task.updatedAt ||
         current.state !== task.state ||
         current.a2aTaskId !== task.a2aTaskId ||
-        current.waiting?.interactionId !== task.waiting?.interactionId
+        current.waiting?.messageId !== task.waiting?.messageId
       )
         return current ?? task;
       // A transport error does not tell us whether the remote task settled.

@@ -71,6 +71,7 @@ export type A2ADispatchResponse =
       waiting?: WaitingRequest;
       /** Human-readable status from the A2A agent (e.g. "querying data…"). */
       statusMessage?: string;
+      /** The dispatcher keeps following this task (event stream or polling). */
       streaming?: boolean;
     }
   | {
@@ -107,7 +108,8 @@ export interface A2ADispatcher {
     /** A2A taskId to continue a previous task conversation. */
     a2aTaskId?: string;
     reply?: TaskReply;
-    replyInteractionId?: string;
+    /** `messageId` of the status message that the reply answers. */
+    replyMessageId?: string;
     signal?: AbortSignal;
     onAcknowledged?: (response: A2ADispatchTaskHandle) => void;
     onProgress?: (message: string) => void;
@@ -133,7 +135,8 @@ export interface TaskRequest {
   signal?: AbortSignal;
 }
 
-export type TaskReply = { message: string } | { interactionId: string; optionId: string };
+/** A reply to a waiting task: a text part, a data part, or both. */
+export type TaskReply = { message?: string; data?: Record<string, unknown> };
 
 // ---------------------------------------------------------------------------
 // Skill lookup
@@ -191,10 +194,12 @@ export class InvocationRuntime {
   private readonly taskManager: TaskManager;
   private readonly clock: { now(): number };
   private readonly log: Logger;
-  private readonly pendingCancellations = new Set<string>();
   private readonly cancellations = new Map<string, Promise<BridgeTask>>();
   private readonly replies = new Set<string>();
   private readonly streamingTasks = new Set<string>();
+  /** Abort handles of dispatches that continue after their tool call returned. */
+  private readonly dispatches = new Map<string, AbortController>();
+  private readonly acknowledgements = new Map<string, () => void>();
 
   constructor(options: InvocationRuntimeOptions) {
     this.dispatcher = options.dispatcher;
@@ -286,15 +291,23 @@ export class InvocationRuntime {
     let deferredTask: BridgeTask | undefined;
     let cancelOnAcknowledgement = false;
     let cancelSent = false;
+    // MCP allows progress notifications only while the request is in flight.
+    let callInFlight = true;
+    // Aborts the A2A request, the event stream or the polling of this call.
+    const inFlight = new AbortController();
     const cancelRemote = (response: A2ADispatchResponse) => {
       if (cancelSent || response.kind !== 'task-handle') return;
       cancelSent = true;
-      this.cancelUntracked(response, source, correlationId);
+      void this.cancelUntracked(response, source, correlationId).finally(() => inFlight.abort());
     };
     const scheduleCancellation = () => {
       cancelOnAcknowledgement = true;
-      if (acknowledged) cancelRemote(acknowledged);
-      void dispatch.then(cancelRemote, () => undefined);
+      if (acknowledged) return cancelRemote(acknowledged);
+      // Give the agent a moment to name the task so that it can be cancelled
+      // with `tasks/cancel`; then drop the request that is still open.
+      const grace = setTimeout(() => inFlight.abort(), ACKNOWLEDGEMENT_GRACE_MS);
+      grace.unref();
+      void dispatch.then(cancelRemote, () => undefined).finally(() => clearTimeout(grace));
     };
     const dispatch = Promise.resolve().then(() =>
       this.dispatcher.dispatch({
@@ -305,24 +318,19 @@ export class InvocationRuntime {
         correlationId,
         fallback: isFallbackSkill(entry.skill) || isTextOnlySkill(entry.skill),
         contextId,
-        onProgress: context.onProgress,
+        signal: inFlight.signal,
+        onProgress: context.onProgress
+          ? (message) => {
+              if (callInFlight) context.onProgress?.(message);
+            }
+          : undefined,
         onAcknowledged: (response) => {
           acknowledged = response;
           if (cancelOnAcknowledgement) cancelRemote(response);
           if (deferredTask) {
             const updated = this.applyResponse(deferredTask, response, correlationId);
             if (response.streaming) this.streamingTasks.add(updated.taskId);
-            if (
-              this.pendingCancellations.delete(updated.taskId) &&
-              !isTerminalTaskState(updated.state)
-            ) {
-              void this.cancel(updated, correlationId).catch(() => {
-                this.log.warn(
-                  { correlationId, taskId: updated.taskId },
-                  'Deferred cancellation failed',
-                );
-              });
-            }
+            this.acknowledgements.get(updated.taskId)?.();
           }
         },
       }),
@@ -366,6 +374,7 @@ export class InvocationRuntime {
         );
         deferredTask = acknowledged ? this.applyResponse(task, acknowledged, correlationId) : task;
         if (acknowledged?.streaming) this.streamingTasks.add(task.taskId);
+        this.dispatches.set(task.taskId, inFlight);
         void this.finishDeferred(task.taskId, dispatch, correlationId, startedAt);
         return this.track(deferredTask, correlationId, durationMs);
       }
@@ -420,6 +429,7 @@ export class InvocationRuntime {
         correlationId,
       );
     } finally {
+      callInFlight = false;
       clearTimeout(timeout);
       if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
@@ -505,7 +515,7 @@ export class InvocationRuntime {
           skillId: task.skillId,
           args: {},
           reply,
-          replyInteractionId: task.waiting?.interactionId,
+          replyMessageId: task.waiting?.messageId,
           signal,
           onAcknowledged: (response) => {
             this.applyResponse(task, response, correlationId);
@@ -552,23 +562,60 @@ export class InvocationRuntime {
         task.taskId,
       );
     }
-    if (task.a2aTaskId === PENDING_TASK_ID) {
-      this.pendingCancellations.add(task.taskId);
-      return this.taskManager.updateRemoteTask(task.taskId, {
-        newState: task.state,
-        statusMessage: 'Cancellation requested. Waiting for the agent to acknowledge the task.',
-      });
-    }
     const existing = this.cancellations.get(task.taskId);
     if (existing) return existing;
 
-    const cancellation = this.cancelAcknowledged(task, correlationId);
+    const cancellation = this.cancelTracked(task, correlationId);
     this.cancellations.set(task.taskId, cancellation);
     try {
       return await cancellation;
     } finally {
       this.cancellations.delete(task.taskId);
     }
+  }
+
+  private async cancelTracked(task: BridgeTask, correlationId: string): Promise<BridgeTask> {
+    let current = task;
+    if (current.a2aTaskId === PENDING_TASK_ID) {
+      // The agent has not named the task yet, so `tasks/cancel` has no target.
+      await this.waitForAcknowledgement(task.taskId);
+      current = this.taskManager.getTask(task.taskId) ?? task;
+      if (isTerminalTaskState(current.state)) return current;
+      if (current.a2aTaskId === PENDING_TASK_ID) {
+        // Still unnamed: end the request that is in flight. The bridge cannot
+        // tell the agent more than that.
+        const cancelled = this.taskManager.updateRemoteTask(task.taskId, {
+          newState: 'cancelled',
+          error: {
+            code: 'TASK_CANCELLED',
+            message:
+              'Cancelled before the agent acknowledged the task. The request to the agent was aborted.',
+            correlationId,
+          },
+        });
+        this.dispatches.get(task.taskId)?.abort();
+        return cancelled;
+      }
+    }
+    try {
+      return await this.cancelAcknowledged(current, correlationId);
+    } finally {
+      if (isTerminalTaskState(this.taskManager.getTask(task.taskId)?.state ?? 'running')) {
+        this.dispatches.get(task.taskId)?.abort();
+      }
+    }
+  }
+
+  private waitForAcknowledgement(taskId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.acknowledgements.delete(taskId);
+        resolve();
+      };
+      const timer = setTimeout(done, ACKNOWLEDGEMENT_GRACE_MS);
+      this.acknowledgements.set(taskId, done);
+    });
   }
 
   private async cancelAcknowledged(task: BridgeTask, correlationId: string): Promise<BridgeTask> {
@@ -610,20 +657,13 @@ export class InvocationRuntime {
       );
       const task = this.taskManager.getTask(taskId);
       if (!task) return;
-      const updated = this.applyResponse(
-        task,
-        response,
-        correlationId,
-        this.clock.now() - startedAt,
-      );
-      if (this.pendingCancellations.has(taskId) && !isTerminalTaskState(updated.state)) {
-        await this.cancel(updated, correlationId);
-      }
+      this.applyResponse(task, response, correlationId, this.clock.now() - startedAt);
     } catch {
       this.log.warn({ correlationId, taskId }, 'Deferred task update failed');
     } finally {
-      this.pendingCancellations.delete(taskId);
+      this.acknowledgements.get(taskId)?.();
       this.streamingTasks.delete(taskId);
+      this.dispatches.delete(taskId);
     }
   }
 
@@ -631,8 +671,8 @@ export class InvocationRuntime {
     task: A2ADispatchTaskHandle,
     source: ToolSource,
     correlationId: string,
-  ): void {
-    void Promise.resolve()
+  ): Promise<void> {
+    return Promise.resolve()
       .then(() =>
         this.dispatcher.cancelTask?.({
           agentUrl: source.agentUrl,
@@ -641,7 +681,10 @@ export class InvocationRuntime {
           correlationId,
         }),
       )
-      .catch(() => this.log.warn({ correlationId }, 'Deferred cancellation failed'));
+      .then(
+        () => undefined,
+        () => this.log.warn({ correlationId }, 'Deferred cancellation failed'),
+      );
   }
 
   private track(task: BridgeTask, correlationId: string, durationMs: number): InvocationOutcome {
@@ -667,6 +710,8 @@ export class InvocationRuntime {
 }
 
 export const PENDING_TASK_ID = 'pending:sync-budget-exceeded';
+/** How long a cancellation waits for the agent to name a task it has not acknowledged yet. */
+const ACKNOWLEDGEMENT_GRACE_MS = 2_000;
 
 export function taskResult(
   task: BridgeTask,

@@ -86,17 +86,17 @@ export interface CanonicalError {
 // Task Lifecycle
 // ---------------------------------------------------------------------------
 
-/** A request that paused the remote task. Authentication is handled out of band. */
+/**
+ * The request that paused the remote task: the A2A status message of an
+ * `input-required` or `auth-required` task. Authentication is handled out of band.
+ */
 export interface WaitingRequest {
+  /** The text parts of the status message. */
   message?: string;
+  /** Every part of the status message (`text`, `data`, `file`), unchanged. */
   parts?: unknown[];
-  interactionId?: string;
-  kind?: string;
-  title?: string;
-  options?: Array<{ id: string; label?: string; kind?: string }>;
-  subject?: Record<string, unknown>;
-  risk?: string;
-  expiresAt?: string;
+  /** `messageId` of the status message. */
+  messageId?: string;
 }
 
 /** Lifecycle state of a long-running invocation. */

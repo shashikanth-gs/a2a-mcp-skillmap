@@ -9,23 +9,21 @@ type ToolResult = Awaited<ReturnType<BridgeEngine['callTool']>>;
 const waitingResult = z.object({
   taskState: z.literal('input-required'),
   taskId: z.string(),
-  waiting: z.object({
-    interactionId: z.string().optional(),
-    kind: z.string().optional(),
-    message: z.string().optional(),
-    title: z.string().optional(),
-    risk: z.string().optional(),
-    subject: z.record(z.string(), z.unknown()).optional(),
-    expiresAt: z.string().optional(),
-    options: z
-      .array(z.object({ id: z.string(), label: z.string().optional() }))
-      .max(64)
-      .optional(),
-  }),
+  waiting: z.object({ message: z.string().optional() }),
 });
 
+const ELICITATION_TIMEOUT_MS = 60_000;
 const activeElicitations = new WeakMap<BridgeEngine, Set<string>>();
 
+/**
+ * When a tool result is an A2A task waiting for input and the MCP client
+ * declared the `elicitation` capability, ask the person at the client for the
+ * answer (MCP form elicitation) and send it to the agent as the reply.
+ *
+ * The form shows the agent's question as A2A delivered it and has one text
+ * field. The bridge never answers on its own: a declined, cancelled, empty or
+ * timed-out elicitation returns the waiting result unchanged.
+ */
 export async function elicitTaskInput(
   server: McpServer,
   engine: BridgeEngine,
@@ -41,40 +39,14 @@ export async function elicitTaskInput(
   const parsed = waitingResult.safeParse(result.structuredContent);
   if (!parsed.success) return result;
   const { taskId, waiting } = parsed.data;
-  const options = waiting.options ?? [];
-  const isChoice = options.length > 0;
-  if ((isChoice && !waiting.interactionId) || (!isChoice && waiting.kind === 'permission')) {
-    return result;
-  }
-  if (new Set(options.map((option) => option.id)).size !== options.length) return result;
 
-  const expires = waiting.expiresAt ? Date.parse(waiting.expiresAt) : NaN;
-  const timeout = Number.isFinite(expires) ? Math.min(60_000, expires - Date.now()) : 60_000;
-  if (timeout <= 0) return result;
-  const field = isChoice ? 'optionId' : 'message';
-  const message = [
-    waiting.title ?? waiting.message ?? 'The agent requests input to continue.',
-    waiting.subject && `Subject: ${JSON.stringify(waiting.subject).slice(0, 2_000)}`,
-    waiting.risk && `Risk: ${waiting.risk}`,
-  ]
-    .filter(Boolean)
-    .join('\n')
-    .slice(0, 4_000);
   const params: ElicitRequestFormParams = {
     mode: 'form',
-    message,
+    message: (waiting.message ?? 'The agent requests input to continue.').slice(0, 4_000),
     requestedSchema: {
       type: 'object',
-      properties: {
-        [field]: isChoice
-          ? {
-              type: 'string',
-              title: 'Choose a response',
-              oneOf: options.map(({ id, label }) => ({ const: id, title: label ?? id })),
-            }
-          : { type: 'string', title: 'Answer', minLength: 1 },
-      },
-      required: [field],
+      properties: { message: { type: 'string', title: 'Answer', minLength: 1 } },
+      required: ['message'],
     },
   };
 
@@ -89,7 +61,7 @@ export async function elicitTaskInput(
     const requestOptions = {
       relatedRequestId: requestId,
       signal,
-      timeout,
+      timeout: ELICITATION_TIMEOUT_MS,
     };
     const response = capability.form
       ? server.server.elicitInput(params, requestOptions)
@@ -102,7 +74,7 @@ export async function elicitTaskInput(
           requestOptions,
         );
     const answer = await response.catch(() => undefined);
-    const value = answer?.content?.[field];
+    const value = answer?.content?.['message'];
     if (
       answer?.action !== 'accept' ||
       typeof value !== 'string' ||
@@ -111,12 +83,7 @@ export async function elicitTaskInput(
     ) {
       return result;
     }
-    if (isChoice && !options.some(({ id }) => value === id)) return result;
-
-    const reply = isChoice
-      ? { taskId, interactionId: waiting.interactionId, optionId: value }
-      : { taskId, message: value };
-    return await engine.callTool('task_reply', reply, { signal, onProgress });
+    return await engine.callTool('task_reply', { taskId, message: value }, { signal, onProgress });
   } finally {
     active.delete(taskId);
   }
