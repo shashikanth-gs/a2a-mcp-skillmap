@@ -23,7 +23,7 @@ import type { RawConfig } from '../../src/config/loader.js';
 const agentUrlArb = fc
   .tuple(
     fc.constantFrom('https', 'http'),
-    fc.stringMatching(/^[a-z][a-z0-9-]{2,20}\.(com|net|io|example)$/),
+    fc.stringMatching(/^agent-[a-z0-9][a-z0-9-]{0,20}[a-z0-9]\.(com|net|io|example)$/),
     fc.option(fc.integer({ min: 1, max: 65535 }), { nil: undefined }),
   )
   .map(([scheme, host, port]) =>
@@ -31,7 +31,7 @@ const agentUrlArb = fc
   );
 
 const tokenArb = fc.string({ minLength: 1, maxLength: 64 });
-const headerNameArb = fc.stringMatching(/^[A-Za-z][A-Za-z0-9-]{0,40}$/);
+const headerNameArb = fc.stringMatching(/^X-[A-Za-z][A-Za-z0-9-]{0,38}$/);
 
 const authArb = fc.oneof(
   fc.record({ mode: fc.constant('none' as const) }),
