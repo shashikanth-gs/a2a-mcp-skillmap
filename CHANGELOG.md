@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Upgrade Zod to 4.6.7 while preserving bridge configuration defaults and validation.
+- Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
+
 ### Added
 - **Trace-context forwarding to sub-agents.** The caller's W3C trace context is read from each tool call, from `params._meta.traceparent` (Copilot, stdio and HTTP) or an HTTP `traceparent` header (Claude Code, HTTP), validated strictly, and forwarded to the sub-agent as an HTTP `traceparent`/`tracestate` header and in `message.metadata`. Calls with no context behave exactly as before.
 - **CLIENT span per delegated call** when a tracer is registered (`setOtelTracer`); its context is the one forwarded. New `setOtelApi()` for environments where the optional `@opentelemetry/api` peer cannot be dynamically imported.

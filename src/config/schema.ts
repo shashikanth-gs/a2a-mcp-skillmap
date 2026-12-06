@@ -66,7 +66,7 @@ export const BridgeConfigSchema = z.object({
       maxAttempts: z.number().int().min(1).default(3),
       initialDelayMs: z.number().int().min(0).default(500),
     })
-    .default({}),
+    .prefault({}),
 
   logging: z
     .object({
@@ -74,7 +74,7 @@ export const BridgeConfigSchema = z.object({
         .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])
         .default('info'),
     })
-    .default({}),
+    .prefault({}),
 
   /**
    * Trace-context forwarding and caller attribution for delegated A2A calls.
@@ -86,9 +86,9 @@ export const BridgeConfigSchema = z.object({
     .object({
       forwardTraceContext: z.boolean().default(true),
       parentAgentId: z.string().min(1).max(256).optional(),
-      propagatedMetadata: z.record(z.unknown()).optional(),
+      propagatedMetadata: z.record(z.string(), z.unknown()).optional(),
     })
-    .default({}),
+    .prefault({}),
 });
 
 // ---------------------------------------------------------------------------
