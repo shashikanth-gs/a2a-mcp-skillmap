@@ -261,12 +261,13 @@ describe('BridgeEngine async remote lifecycle', () => {
     if (mode === 'error') dispatch.reject(new Error('late transport failure'));
 
     const request = { taskId: initial.taskId };
-    const result = await engine.callTool('task_result', request);
+    const result = () =>
+      engine.callTool('task_result', request).then((value) => value.structuredContent);
 
     if (mode === 'error') {
-      expect(result.structuredContent).toMatchObject({ error: { code: 'A2A_PROTOCOL_ERROR' } });
+      await expect.poll(result).toMatchObject({ error: { code: 'A2A_PROTOCOL_ERROR' } });
     } else {
-      expect(result.structuredContent).toMatchObject({
+      await expect.poll(result).toMatchObject({
         taskState: 'completed',
         sessionId: 'remote-context',
         ...request,
