@@ -1,8 +1,43 @@
 import { describe, expect, test } from 'vitest';
+import { createBridge } from '../../src/core/create-bridge.js';
+import { DefaultA2ADispatcher } from '../../src/a2a/dispatcher.js';
+import { validateConfig } from '../../src/config/schema.js';
 import { startCardGateway } from './card-gateway.js';
 import { startStdioBridge, startWrapper } from './harness.js';
 
 describe('A2A protocol negotiation against the real wrapper', () => {
+  test('honors the configured endpoint policy for a programmatic bridge', async () => {
+    const wrapper = await startWrapper();
+    try {
+      const gateway = await startCardGateway(wrapper.url, { preserveInterfaceOrigin: true });
+      try {
+        const config = validateConfig({
+          agents: [
+            {
+              url: gateway.url,
+              name: 'coding',
+              allowedHosts: [new URL(wrapper.url).host],
+            },
+          ],
+        });
+        const bridge = createBridge(config, { dispatcher: new DefaultA2ADispatcher() });
+        try {
+          await bridge.start();
+          const result = await bridge.engine.callTool('coding__code', {
+            message: 'allowed interface',
+          });
+          expect(result.isError).not.toBe(true);
+          expect(JSON.stringify(result.content)).toContain('allowed interface');
+        } finally {
+          await bridge.stop();
+        }
+      } finally {
+        await gateway.stop();
+      }
+    } finally {
+      await wrapper.stop();
+    }
+  });
   test.each([
     ['0.3', false],
     ['1.0', false],

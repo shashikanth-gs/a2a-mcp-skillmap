@@ -55,6 +55,7 @@ export interface CreateBridgeOptions {
 // ---------------------------------------------------------------------------
 
 export function createBridge(config: BridgeConfig, options: CreateBridgeOptions): BridgeInstance {
+  options.dispatcher.configureAgents?.(config.agents);
   // Build auth providers from agent configs unless overridden.
   const authProviders =
     options.authProviders ??

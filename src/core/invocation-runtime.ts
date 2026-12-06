@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import type { ZodType } from 'zod';
 import type {
   AgentAuthProvider,
+  AgentConfig,
   BridgeError,
   BridgeTask,
   CanonicalResult,
@@ -84,6 +85,7 @@ export type A2ADispatchTaskHandle = Extract<A2ADispatchResponse, { kind: 'task-h
 
 /** Pluggable transport that sends a validated invocation to an A2A agent. */
 export interface A2ADispatcher {
+  configureAgents?(agents: readonly AgentConfig[]): void;
   updateAgent?(agent: ResolvedAgent): void;
 
   dispatch(params: {

@@ -3,7 +3,11 @@ import { createServer, request as requestHttp, type IncomingHttpHeaders } from '
 
 export async function startCardGateway(
   wrapperUrl: string,
-  options: { restOnly?: boolean; breakFirstStream?: boolean } = {},
+  options: {
+    restOnly?: boolean;
+    breakFirstStream?: boolean;
+    preserveInterfaceOrigin?: boolean;
+  } = {},
 ) {
   const requests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
   let gatewayUrl = '';
@@ -17,7 +21,8 @@ export async function startCardGateway(
           headers: { 'A2A-Version': String(request.headers['a2a-version'] ?? '0.3') },
         });
         const card = await cardResponse.json();
-        const replaceOrigin = (url: string): string => url.replace(wrapperUrl, gatewayUrl);
+        const replaceOrigin = (url: string): string =>
+          options.preserveInterfaceOrigin ? url : url.replace(wrapperUrl, gatewayUrl);
         if (card.url) card.url = replaceOrigin(card.url);
         if (card.additionalInterfaces) {
           card.additionalInterfaces = card.additionalInterfaces.map((item: { url: string }) => ({

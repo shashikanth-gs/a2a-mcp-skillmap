@@ -49,13 +49,13 @@ interface DispatcherOptions {
 export class DefaultA2ADispatcher implements A2ADispatcher {
   private readonly cache = new Map<string, Promise<Client>>();
   private readonly cards = new Map<string, AgentCard>();
-  private readonly agents: Map<string, AgentConfig>;
+  private readonly agents = new Map<string, AgentConfig>();
   private readonly clientFactory: NonNullable<DispatcherOptions['clientFactory']>;
   private readonly propagation: DispatcherPropagation;
   private readonly log: Logger;
 
   constructor(options: DispatcherOptions = {}) {
-    this.agents = new Map(options.agents?.map((agent) => [agent.url, agent]));
+    this.configureAgents(options.agents ?? []);
     this.clientFactory =
       options.clientFactory ??
       (async (url, auth) => {
@@ -70,6 +70,15 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
       });
     this.propagation = options.propagation ?? {};
     this.log = options.logger ?? createLogger({ destination: process.stderr });
+  }
+
+  configureAgents(agents: readonly AgentConfig[]): void {
+    for (const agent of agents) {
+      if (this.agents.get(agent.url) === agent) continue;
+      this.agents.set(agent.url, agent);
+      this.cards.delete(agent.url);
+      this.cache.delete(agent.url);
+    }
   }
 
   updateAgent(agent: ResolvedAgent): void {
