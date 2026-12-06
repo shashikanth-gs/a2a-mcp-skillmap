@@ -9,10 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 // ---------------------------------------------------------------------------
@@ -110,31 +107,21 @@ describe('Bridge pipeline — multi-agent resolution and tool listing', () => {
     await bridge.start();
 
     const tools = bridge.engine.listTools();
-    // 3 skill tools + 3 task tools
-    expect(tools).toHaveLength(6);
+    // 3 skill tools and 4 task tools
+    expect(tools).toHaveLength(7);
     const skillNames = tools
       .filter((t) => !t.name.startsWith('task_'))
       .map((t) => t.name)
       .sort();
-    expect(skillNames).toEqual([
-      'agent-a__echo',
-      'agent-a__upper',
-      'agent-b__sum',
-    ]);
+    expect(skillNames).toEqual(['agent-a__echo', 'agent-a__upper', 'agent-b__sum']);
   });
 });
 
 describe('Bridge pipeline — fast-path invocation', () => {
   it('returns a structured CallToolResult for a successful invocation', async () => {
     const cards = new Map([
-      [
-        'https://agent-a.example.com',
-        stubCard('agent-a', ['echo']),
-      ],
-      [
-        'https://agent-b.example.com',
-        stubCard('agent-b', ['ping']),
-      ],
+      ['https://agent-a.example.com', stubCard('agent-a', ['echo'])],
+      ['https://agent-b.example.com', stubCard('agent-b', ['ping'])],
     ]);
     const resolver = new AgentResolver({
       fetcher: async (url) => cards.get(url)!,
@@ -156,9 +143,7 @@ describe('Bridge pipeline — fast-path invocation', () => {
     expect(result.isError).toBeUndefined();
     expect(result.structuredContent).toMatchObject({
       status: 'success',
-      artifacts: [
-        { type: 'application/json', data: { reply: 'pong' } },
-      ],
+      artifacts: [{ type: 'application/json', data: { reply: 'pong' } }],
     });
     expect(dispatcher.calls).toHaveLength(1);
     expect(dispatcher.calls[0]).toMatchObject({
@@ -172,14 +157,8 @@ describe('Bridge pipeline — fast-path invocation', () => {
 describe('Bridge pipeline — validation gate', () => {
   it('rejects invalid args before dispatching', async () => {
     const cards = new Map([
-      [
-        'https://agent-a.example.com',
-        stubCard('agent-a', ['echo']),
-      ],
-      [
-        'https://agent-b.example.com',
-        stubCard('agent-b', ['ping']),
-      ],
+      ['https://agent-a.example.com', stubCard('agent-a', ['echo'])],
+      ['https://agent-b.example.com', stubCard('agent-b', ['ping'])],
     ]);
     const resolver = new AgentResolver({
       fetcher: async (url) => cards.get(url)!,
@@ -209,14 +188,8 @@ describe('Bridge pipeline — validation gate', () => {
 describe('Bridge pipeline — long-running task lifecycle', () => {
   it('creates a task handle, reports status, and serves the final result', async () => {
     const cards = new Map([
-      [
-        'https://agent-a.example.com',
-        stubCard('agent-a', ['long-job']),
-      ],
-      [
-        'https://agent-b.example.com',
-        stubCard('agent-b', ['ping']),
-      ],
+      ['https://agent-a.example.com', stubCard('agent-a', ['long-job'])],
+      ['https://agent-b.example.com', stubCard('agent-b', ['ping'])],
     ]);
     const resolver = new AgentResolver({
       fetcher: async (url) => cards.get(url)!,
@@ -250,9 +223,7 @@ describe('Bridge pipeline — long-running task lifecycle', () => {
     const status = await bridge.engine.callTool('task_status', {
       taskId: bridgeTaskId,
     });
-    expect(
-      (status.structuredContent as Record<string, unknown>)['taskState'],
-    ).toBe('running');
+    expect((status.structuredContent as Record<string, unknown>)['taskState']).toBe('running');
 
     // task.result on running → "still running" text hint.
     const resultPending = await bridge.engine.callTool('task_result', {
@@ -269,9 +240,7 @@ describe('Bridge pipeline — long-running task lifecycle', () => {
       taskId: bridgeTaskId,
     });
     expect(cancelled.isError).toBeUndefined();
-    expect(
-      (cancelled.structuredContent as Record<string, unknown>)['taskState'],
-    ).toBe('cancelled');
+    expect((cancelled.structuredContent as Record<string, unknown>)['taskState']).toBe('cancelled');
 
     // Further cancel → error.
     const second = await bridge.engine.callTool('task_cancel', {
@@ -292,9 +261,7 @@ describe('Bridge pipeline — error scenarios', () => {
     }));
     const bridge = createBridge(
       buildConfig({
-        agents: [
-          { url: 'https://agent-a.example.com', auth: { mode: 'none' } },
-        ],
+        agents: [{ url: 'https://agent-a.example.com', auth: { mode: 'none' } }],
       }),
       { dispatcher, agentResolver: resolver },
     );
@@ -306,9 +273,7 @@ describe('Bridge pipeline — error scenarios', () => {
       });
       expect(res.isError).toBe(true);
       expect(
-        (res.structuredContent as Record<string, Record<string, unknown>>)[
-          'error'
-        ]!['code'],
+        (res.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
       ).toBe('TASK_NOT_FOUND');
     }
   });
@@ -323,9 +288,7 @@ describe('Bridge pipeline — error scenarios', () => {
     }));
     const bridge = createBridge(
       buildConfig({
-        agents: [
-          { url: 'https://agent-a.example.com', auth: { mode: 'none' } },
-        ],
+        agents: [{ url: 'https://agent-a.example.com', auth: { mode: 'none' } }],
       }),
       { dispatcher, agentResolver: resolver },
     );
@@ -334,9 +297,7 @@ describe('Bridge pipeline — error scenarios', () => {
     const res = await bridge.engine.callTool('does-not-exist', {});
     expect(res.isError).toBe(true);
     expect(
-      (res.structuredContent as Record<string, Record<string, unknown>>)[
-        'error'
-      ]!['code'],
+      (res.structuredContent as Record<string, Record<string, unknown>>)['error']!['code'],
     ).toBe('TOOL_NOT_FOUND');
   });
 });

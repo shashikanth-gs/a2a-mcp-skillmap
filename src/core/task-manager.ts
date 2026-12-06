@@ -2,8 +2,8 @@
  * TaskManager — tracks long-running A2A tasks, enforces the `BridgeTask` state
  * machine, and handles eviction of expired terminal tasks.
  *
- * State machine: `running → completed | failed | cancelled`. All other
- * transitions are rejected with `TaskManagerError` and preserve prior state.
+ * Running and waiting tasks can transition to terminal states. Invalid
+ * transitions raise TaskManagerError and preserve the prior state.
  *
  * @module core/task-manager
  */
@@ -15,8 +15,9 @@ import type {
   CanonicalResult,
   TaskState,
   TaskStore,
+  WaitingRequest,
 } from '../types/index.js';
-import { VALID_TRANSITIONS } from '../types/index.js';
+import { isTerminalTaskState, VALID_TRANSITIONS } from '../types/index.js';
 import { MemoryTaskStore } from '../storage/memory-task-store.js';
 
 // ---------------------------------------------------------------------------
@@ -42,15 +43,13 @@ const SYSTEM_CLOCK: Clock = { now: () => Date.now() };
 export class TaskManagerError extends Error {
   public readonly code:
     | 'TASK_NOT_FOUND'
+    | 'TASK_EXPIRED'
+    | 'TASK_CAPACITY_EXCEEDED'
     | 'TASK_INVALID_TRANSITION'
     | 'TASK_ALREADY_TERMINAL';
   public readonly taskId: string;
 
-  constructor(
-    message: string,
-    code: TaskManagerError['code'],
-    taskId: string,
-  ) {
+  constructor(message: string, code: TaskManagerError['code'], taskId: string) {
     super(message);
     this.name = 'TaskManagerError';
     this.code = code;
@@ -65,6 +64,7 @@ export class TaskManagerError extends Error {
 export interface TaskManagerOptions {
   store?: TaskStore;
   retentionMs?: number; // default: 1 hour
+  maxTasks?: number;
   clock?: Clock;
   canceller?: A2ACanceller;
   uuid?: () => string;
@@ -72,6 +72,10 @@ export interface TaskManagerOptions {
 
 export interface TaskUpdatePayload {
   newState: TaskState;
+  a2aTaskId?: string;
+  contextId?: string;
+  statusMessage?: string;
+  waiting?: WaitingRequest;
   result?: CanonicalResult;
   error?: CanonicalError;
 }
@@ -83,6 +87,8 @@ export interface TaskUpdatePayload {
 export class TaskManager {
   private readonly store: TaskStore;
   private readonly retentionMs: number;
+  private readonly maxTasks: number;
+  private readonly expired = new Set<string>();
   private readonly clock: Clock;
   private readonly canceller: A2ACanceller | undefined;
   private readonly genId: () => string;
@@ -90,17 +96,25 @@ export class TaskManager {
   constructor(options: TaskManagerOptions = {}) {
     this.store = options.store ?? new MemoryTaskStore();
     this.retentionMs = options.retentionMs ?? 3_600_000;
+    this.maxTasks = options.maxTasks ?? 1_000;
     this.clock = options.clock ?? SYSTEM_CLOCK;
     this.canceller = options.canceller;
     this.genId = options.uuid ?? (() => randomUUID());
   }
 
-  createTask(
-    a2aTaskId: string,
-    agentUrl: string,
-    skillId: string,
-    contextId?: string,
-  ): BridgeTask {
+  createTask(a2aTaskId: string, agentUrl: string, skillId: string, contextId?: string): BridgeTask {
+    this.evictExpired();
+    const active = this.store.list();
+    if (active.length >= this.maxTasks) {
+      const oldestTerminal = active
+        .filter((task) => isTerminalTaskState(task.state))
+        .sort((a, b) => a.updatedAt - b.updatedAt)
+        .slice(0, active.length - this.maxTasks + 1);
+      if (active.length - oldestTerminal.length >= this.maxTasks) {
+        throw new TaskManagerError('Too many active tasks', 'TASK_CAPACITY_EXCEEDED', a2aTaskId);
+      }
+      for (const task of oldestTerminal) this.evict(task);
+    }
     const now = this.clock.now();
     const task: BridgeTask = {
       taskId: this.genId(),
@@ -117,7 +131,16 @@ export class TaskManager {
   }
 
   getTask(taskId: string): BridgeTask | undefined {
-    return this.store.get(taskId);
+    const task = this.store.get(taskId);
+    if (task && this.hasExpired(task)) {
+      this.evict(task);
+      return undefined;
+    }
+    return task;
+  }
+
+  wasEvicted(taskId: string): boolean {
+    return this.expired.has(taskId);
   }
 
   /** Update the status message on a running task without changing state. */
@@ -138,15 +161,27 @@ export class TaskManager {
    * Rejects invalid transitions; preserves the prior state on rejection.
    */
   updateTaskState(taskId: string, update: TaskUpdatePayload): BridgeTask {
+    return this.saveTaskState(taskId, update, false);
+  }
+
+  /** Apply A2A status and identity, including normal repeated progress in one state. */
+  updateRemoteTask(taskId: string, update: TaskUpdatePayload): BridgeTask {
+    return this.saveTaskState(taskId, update, true);
+  }
+
+  private saveTaskState(
+    taskId: string,
+    update: TaskUpdatePayload,
+    allowSameState: boolean,
+  ): BridgeTask {
     const prior = this.store.get(taskId);
     if (!prior) {
-      throw new TaskManagerError(
-        `Task ${taskId} not found`,
-        'TASK_NOT_FOUND',
-        taskId,
-      );
+      throw new TaskManagerError(`Task ${taskId} not found`, 'TASK_NOT_FOUND', taskId);
     }
-    if (!VALID_TRANSITIONS[prior.state].includes(update.newState)) {
+    if (
+      !VALID_TRANSITIONS[prior.state].includes(update.newState) &&
+      !(allowSameState && prior.state === update.newState && !isTerminalTaskState(prior.state))
+    ) {
       throw new TaskManagerError(
         `Invalid transition ${prior.state} → ${update.newState} for task ${taskId}`,
         'TASK_INVALID_TRANSITION',
@@ -156,6 +191,10 @@ export class TaskManager {
     const next: BridgeTask = {
       ...prior,
       state: update.newState,
+      a2aTaskId: update.a2aTaskId || prior.a2aTaskId,
+      contextId: update.contextId || prior.contextId,
+      statusMessage: update.statusMessage,
+      waiting: update.waiting,
       updatedAt: this.clock.now(),
       ...(update.result !== undefined ? { result: update.result } : {}),
       ...(update.error !== undefined ? { error: update.error } : {}),
@@ -164,16 +203,16 @@ export class TaskManager {
     return next;
   }
 
+  get hasCustomCanceller(): boolean {
+    return this.canceller !== undefined;
+  }
+
   async cancelTask(taskId: string): Promise<BridgeTask> {
     const task = this.store.get(taskId);
     if (!task) {
-      throw new TaskManagerError(
-        `Task ${taskId} not found`,
-        'TASK_NOT_FOUND',
-        taskId,
-      );
+      throw new TaskManagerError(`Task ${taskId} not found`, 'TASK_NOT_FOUND', taskId);
     }
-    if (task.state !== 'running') {
+    if (isTerminalTaskState(task.state)) {
       throw new TaskManagerError(
         `Task ${taskId} already terminal (${task.state})`,
         'TASK_ALREADY_TERMINAL',
@@ -183,21 +222,28 @@ export class TaskManager {
     if (this.canceller) {
       await this.canceller.cancel(task.agentUrl, task.a2aTaskId);
     }
+    const current = this.store.get(taskId);
+    if (current && isTerminalTaskState(current.state)) return current;
     return this.updateTaskState(taskId, { newState: 'cancelled' });
   }
 
   /** Remove terminal tasks older than the retention window. */
   evictExpired(): BridgeTask[] {
-    const now = this.clock.now();
-    const evicted: BridgeTask[] = [];
-    for (const task of this.store.list()) {
-      if (task.state === 'running') continue;
-      if (now - task.updatedAt > this.retentionMs) {
-        this.store.delete(task.taskId);
-        evicted.push(task);
-      }
-    }
+    const evicted = this.store.list().filter((task) => this.hasExpired(task));
+    for (const task of evicted) this.evict(task);
     return evicted;
+  }
+
+  private hasExpired(task: BridgeTask): boolean {
+    return isTerminalTaskState(task.state) && this.clock.now() - task.updatedAt > this.retentionMs;
+  }
+
+  private evict(task: BridgeTask): void {
+    this.store.delete(task.taskId);
+    this.expired.add(task.taskId);
+    if (this.expired.size > this.maxTasks) {
+      this.expired.delete(this.expired.values().next().value!);
+    }
   }
 
   listTasks(): BridgeTask[] {
@@ -205,10 +251,15 @@ export class TaskManager {
   }
 
   /** Find any running task that belongs to the given context (session). */
-  findRunningByContext(contextId: string): BridgeTask | undefined {
-    return this.store.list().find(
-      (t) => t.contextId === contextId && t.state === 'running',
-    );
+  findRunningByContext(contextId: string, agentUrl?: string): BridgeTask | undefined {
+    return this.store
+      .list()
+      .find(
+        (t) =>
+          t.contextId === contextId &&
+          !isTerminalTaskState(t.state) &&
+          (agentUrl === undefined || t.agentUrl === agentUrl),
+      );
   }
 
   /**
@@ -218,7 +269,7 @@ export class TaskManager {
   findLatestByContext(contextId: string): BridgeTask | undefined {
     return this.store
       .list()
-      .filter((t) => t.contextId === contextId)
+      .filter((t) => t.contextId === contextId && !this.hasExpired(t))
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   }
 }

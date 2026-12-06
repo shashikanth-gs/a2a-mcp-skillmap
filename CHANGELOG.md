@@ -8,12 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Keyless end-to-end tests drive the built CLI against a real wrapper over stdio and HTTP on Node 20 and 22. A weekly workflow checks compatibility with the latest wrapper release.
 - **Trace-context forwarding to sub-agents.** The caller's W3C trace context is read from each tool call, from `params._meta.traceparent` (Copilot, stdio and HTTP) or an HTTP `traceparent` header (Claude Code, HTTP), validated strictly, and forwarded to the sub-agent as an HTTP `traceparent`/`tracestate` header and in `message.metadata`. Calls with no context behave exactly as before.
 - **CLIENT span per delegated call** when a tracer is registered (`setOtelTracer`); its context is the one forwarded. New `setOtelApi()` for environments where the optional `@opentelemetry/api` peer cannot be dynamically imported.
 - **Caller attribution.** New `propagation` config (`forwardTraceContext`, `parentAgentId`, `propagatedMetadata`; env `A2A_MCP_TRACE_FORWARDING`, `A2A_MCP_PARENT_AGENT_ID`). `parentAgentId` and a bounded, redacted `propagatedMetadata` are sent as `metadata.parent_agent_id` / `metadata.propagated_metadata`.
 
 ### Fixed
 - **HTTP transport served only one request.** The adapter reused a single stateless MCP transport, which the SDK rejects after the first request (HTTP 500 on every later request, including `tools/call` after `initialize`). Each request now gets its own transport and server.
+
+- **Session continuity and deferred task tracking.** Every response mode exposes the A2A context as `sessionId`. The bridge attaches delayed remote task acknowledgements and retains the final response for polling.
+- **Remote cancellation.** `task_cancel` sends A2A cancellation and reports the resulting state. Requests made before acknowledgement are retried when the remote task ID becomes known.
+
+### Added
+- **Waiting requests.** `input-required` and `auth-required` surface the original request. `task_reply` sends an explicit answer to the same input-required task; authentication takes place directly with the agent.
+- **Task retention.** Terminal tasks expire after `taskRetentionMs`, and the bridge tracks at most `maxTasks` tasks. The CLI accepts `--task-retention-ms` and `--max-tasks`.
+
+### Tests
+- Verify task operations against the keyless wrapper, including sessions across projection modes, approval choices, remote cancellation, and expiration. Enforce statement coverage for the dispatcher and task runtime.
 
 ## [0.2.1] — 2026-05-13
 

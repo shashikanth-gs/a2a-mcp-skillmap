@@ -40,6 +40,7 @@ export interface RawConfig {
   };
   syncBudgetMs?: number;
   taskRetentionMs?: number;
+  maxTasks?: number;
   retry?: { maxAttempts?: number; initialDelayMs?: number };
   logging?: { level?: string };
 }
@@ -85,9 +86,7 @@ export class ConfigLoadError extends Error {
  * Only keys that are actually set (non-undefined, non-empty) are included
  * so that absent env vars do not override lower-precedence sources.
  */
-function configFromEnv(
-  env: Record<string, string | undefined>,
-): Partial<RawConfig> {
+function configFromEnv(env: Record<string, string | undefined>): Partial<RawConfig> {
   const raw: Partial<RawConfig> = {};
 
   // Agents — comma-separated URLs
@@ -194,8 +193,7 @@ function loadConfigFile(filePath: string): Partial<RawConfig> {
   try {
     content = readFileSync(filePath, 'utf-8');
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Unknown file read error';
+    const message = err instanceof Error ? err.message : 'Unknown file read error';
     throw new ConfigLoadError(
       `Failed to read config file: ${filePath} — ${message}`,
       'CONFIG_FILE_READ_ERROR',
@@ -221,10 +219,7 @@ function loadConfigFile(filePath: string): Partial<RawConfig> {
  * Only keys that are defined (not `undefined`) in `high` override `low`.
  * Nested objects (http, retry, logging, inboundAuth) are merged one level deep.
  */
-function mergeRaw(
-  low: Partial<RawConfig>,
-  high: Partial<RawConfig>,
-): Partial<RawConfig> {
+function mergeRaw(low: Partial<RawConfig>, high: Partial<RawConfig>): Partial<RawConfig> {
   const result: Partial<RawConfig> = { ...low };
 
   // Top-level scalars
@@ -233,8 +228,8 @@ function mergeRaw(
   if (high.responseMode !== undefined) result.responseMode = high.responseMode;
   if (high.fallbackTool !== undefined) result.fallbackTool = high.fallbackTool;
   if (high.syncBudgetMs !== undefined) result.syncBudgetMs = high.syncBudgetMs;
-  if (high.taskRetentionMs !== undefined)
-    result.taskRetentionMs = high.taskRetentionMs;
+  if (high.maxTasks !== undefined) result.maxTasks = high.maxTasks;
+  if (high.taskRetentionMs !== undefined) result.taskRetentionMs = high.taskRetentionMs;
 
   // Nested: retry
   if (high.retry !== undefined) {
@@ -293,9 +288,7 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   // Redact inbound auth token
   const http = clone['http'] as Record<string, unknown> | undefined;
   if (http) {
-    const inboundAuth = http['inboundAuth'] as
-      | Record<string, unknown>
-      | undefined;
+    const inboundAuth = http['inboundAuth'] as Record<string, unknown> | undefined;
     if (inboundAuth && inboundAuth['token'] !== undefined) {
       inboundAuth['token'] = '[REDACTED]';
     }
@@ -320,14 +313,10 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
  */
 export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
   // 1. Load config file (lowest precedence)
-  const fileConfig: Partial<RawConfig> = sources.filePath
-    ? loadConfigFile(sources.filePath)
-    : {};
+  const fileConfig: Partial<RawConfig> = sources.filePath ? loadConfigFile(sources.filePath) : {};
 
   // 2. Load env vars (middle precedence)
-  const envConfig: Partial<RawConfig> = sources.env
-    ? configFromEnv(sources.env)
-    : {};
+  const envConfig: Partial<RawConfig> = sources.env ? configFromEnv(sources.env) : {};
 
   // 3. CLI flags (highest precedence)
   const cliConfig: Partial<RawConfig> = sources.cli ?? {};

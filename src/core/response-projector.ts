@@ -27,15 +27,8 @@
  * @module core/response-projector
  */
 
-import type {
-  CallToolResult,
-  ContentBlock,
-} from '@modelcontextprotocol/sdk/types.js';
-import type {
-  CanonicalResult,
-  ProjectionContext,
-  ResponseProjector,
-} from '../types/index.js';
+import type { CallToolResult, ContentBlock } from '@modelcontextprotocol/sdk/types.js';
+import type { CanonicalResult, ProjectionContext, ResponseProjector } from '../types/index.js';
 
 const COMPACT_SUMMARY_LIMIT = 280;
 
@@ -64,31 +57,23 @@ export class DefaultResponseProjector implements ResponseProjector {
   // Mode implementations
   // -------------------------------------------------------------------------
 
-  private projectStructured(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
+  private projectStructured(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
     const text = buildTextFallback(result);
     return {
-      content: [{ type: 'text', text }],
+      content: appendTaskMetadata([{ type: 'text', text }], result),
       structuredContent: serializeStructured(result),
     };
   }
 
-  private projectCompact(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
+  private projectCompact(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
     const summary = buildCompactSummary(result);
     return {
-      content: [{ type: 'text', text: summary }],
+      content: appendTaskMetadata([{ type: 'text', text: summary }], result),
+      structuredContent: taskMetadata(result),
     };
   }
 
-  private projectArtifact(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
+  private projectArtifact(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
     // A2A responses are an envelope around one or more artifacts whose `data`
     // is typically a Message with `parts: [{ kind: 'text' | 'data' | 'file', ... }]`.
     // Each part is mapped to the most faithful MCP content block so that
@@ -101,13 +86,10 @@ export class DefaultResponseProjector implements ResponseProjector {
     if (blocks.length === 0) {
       blocks.push({ type: 'text', text: '' });
     }
-    return { content: blocks };
+    return { content: appendTaskMetadata(blocks, result), structuredContent: taskMetadata(result) };
   }
 
-  private projectRaw(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
+  private projectRaw(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
     // Preserve every artifact's raw A2A data verbatim. If there is exactly
     // one artifact we emit its data directly so simple responses stay
     // uncluttered; multi-artifact responses emit the full array.
@@ -116,7 +98,7 @@ export class DefaultResponseProjector implements ResponseProjector {
         ? result.artifacts[0]!.data
         : result.artifacts.map((a) => a.data);
     return {
-      content: [{ type: 'text', text: JSON.stringify(payload) }],
+      content: appendTaskMetadata([{ type: 'text', text: JSON.stringify(payload) }], result),
       structuredContent: {
         ...serializeStructured(result),
         raw: payload,
@@ -176,8 +158,7 @@ function extractBlocks(data: unknown, out: ContentBlock[]): void {
 
     if (kind === 'file') {
       const file = (p['file'] as Record<string, unknown> | undefined) ?? {};
-      const mimeType =
-        typeof file['mimeType'] === 'string' ? file['mimeType'] : undefined;
+      const mimeType = typeof file['mimeType'] === 'string' ? file['mimeType'] : undefined;
       const name = typeof file['name'] === 'string' ? file['name'] : undefined;
       const uri = typeof file['uri'] === 'string' ? file['uri'] : undefined;
       const bytes = typeof file['bytes'] === 'string' ? file['bytes'] : undefined;
@@ -224,9 +205,7 @@ function extractBlocks(data: unknown, out: ContentBlock[]): void {
  * Deterministic JSON serialization that skips `undefined` values but preserves
  * everything else the canonical result carries.
  */
-function serializeStructured(
-  result: CanonicalResult,
-): Record<string, unknown> {
+function serializeStructured(result: CanonicalResult): Record<string, unknown> {
   // Manually project fields so the output is stable regardless of whether
   // upstream code added optional properties in varying orders.
   const out: Record<string, unknown> = {
@@ -244,18 +223,37 @@ function serializeStructured(
       skillId: result.metadata.skillId,
       durationMs: result.metadata.durationMs,
       correlationId: result.metadata.correlationId,
-      ...(result.metadata.a2aTaskId !== undefined
-        ? { a2aTaskId: result.metadata.a2aTaskId }
-        : {}),
+      ...(result.metadata.a2aTaskId !== undefined ? { a2aTaskId: result.metadata.a2aTaskId } : {}),
     },
   };
-  if (result.taskId !== undefined) out['taskId'] = result.taskId;
-  if (result.taskState !== undefined) out['taskState'] = result.taskState;
-  if (result.sessionId !== undefined) out['sessionId'] = result.sessionId;
-  return out;
+  return { ...out, ...taskMetadata(result) };
+}
+
+function taskMetadata(result: CanonicalResult): Record<string, unknown> | undefined {
+  const { taskId, taskState, sessionId, waiting, metadata } = result;
+  if (taskId === undefined && sessionId === undefined) return undefined;
+  return {
+    ...(taskId !== undefined ? { taskId } : {}),
+    ...(taskState !== undefined ? { taskState } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(taskId !== undefined && metadata.a2aTaskId !== undefined
+      ? { a2aTaskId: metadata.a2aTaskId }
+      : {}),
+    ...(waiting !== undefined ? { waiting } : {}),
+  };
+}
+
+function appendTaskMetadata(content: ContentBlock[], result: CanonicalResult): ContentBlock[] {
+  const metadata = taskMetadata(result);
+  if (metadata) content.push({ type: 'text', text: JSON.stringify(metadata) });
+  return content;
 }
 
 function buildTextFallback(result: CanonicalResult): string {
+  if (result.waiting) {
+    const hint = result.artifacts.find((artifact) => artifact.type === 'text/plain')?.data;
+    if (typeof hint === 'string') return hint;
+  }
   if (result.taskId !== undefined) {
     return `Task ${result.taskId} (${result.taskState ?? 'unknown'}). Use task_status to check progress.`;
   }
@@ -268,7 +266,5 @@ function buildCompactSummary(result: CanonicalResult): string {
     result.taskId !== undefined
       ? `Task ${result.taskId} (${result.taskState ?? 'unknown'}).`
       : `${result.status}: ${result.artifacts.length} artifact(s) from ${result.metadata.skillId}.`;
-  return base.length <= COMPACT_SUMMARY_LIMIT
-    ? base
-    : base.slice(0, COMPACT_SUMMARY_LIMIT);
+  return base.length <= COMPACT_SUMMARY_LIMIT ? base : base.slice(0, COMPACT_SUMMARY_LIMIT);
 }

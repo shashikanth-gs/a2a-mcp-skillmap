@@ -39,7 +39,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run clean && npm run build"
+    "prepublishOnly": "npm run clean && npm run build",
+    "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts"
   },
   "keywords": [
     "a2a",
