@@ -13,6 +13,9 @@ import type { ToolDeclaration } from '../../src/types/index.js';
 
 class FakeEngine {
   constructor(private readonly tools: ToolDeclaration[]) {}
+  onToolsChanged() {
+    return () => {};
+  }
   listTools() {
     return this.tools;
   }
@@ -51,11 +54,8 @@ describe('registerBridgeTools', () => {
       cb: (args: unknown) => Promise<unknown>;
     }> = [];
     const fakeServer = {
-      registerTool: (
-        name: string,
-        _cfg: unknown,
-        cb: (args: unknown) => Promise<unknown>,
-      ) => {
+      server: {},
+      registerTool: (name: string, _cfg: unknown, cb: (args: unknown) => Promise<unknown>) => {
         recorded.push({ name, cb });
       },
     } as unknown as McpServer;

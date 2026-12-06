@@ -1,6 +1,6 @@
 # Examples
 
-Every supported way to start the bridge, organized by how you'll actually use it.
+For the shortest route to a working call, start with [Client setup](../docs/client-setup.md). The examples below cover configuration sources, transports, and programmatic integration.
 
 ## Don't have an A2A agent to test against?
 
@@ -24,24 +24,24 @@ This means you can keep a baseline in `bridge.json`, override per-environment vi
 
 ## Map of scenarios
 
-| # | Source mix | Transport | Inbound auth | Outbound (per-agent) auth | File |
-|---|---|---|---|---|---|
-| 1 | CLI only | stdio | — | none | [CLI scenarios](#1-cli-only) |
-| 2 | CLI only | http | — | none | [CLI scenarios](#1-cli-only) |
-| 3 | Env vars only | stdio | — | none | [Env-var scenarios](#2-env-vars-only) |
-| 4 | Env vars only | http | bearer | none | [Env-var scenarios](#2-env-vars-only) |
-| 5 | Config file only | stdio | — | bearer (per-agent) | `configs/stdio-outbound-bearer.json` |
-| 6 | Config file only | http | bearer | mixed | `configs/http-full.json` |
-| 7 | Config file only | http | api_key | none | `configs/http-apikey.json` |
-| 8 | Config file + CLI override | http | bearer | mixed | [Mixed sources](#3-mixed-sources) |
-| 9 | Config file + env override | http | bearer | mixed | [Mixed sources](#3-mixed-sources) |
-| 10 | Programmatic — minimal | stdio | — | none | `programmatic/minimal.ts` |
-| 11 | Programmatic — HTTP + auth | http | bearer | bearer | `programmatic/http-auth.ts` |
-| 12 | Programmatic — custom projector | stdio | — | none | `programmatic/custom-projector.ts` |
-| 13 | Programmatic — custom storage | http | — | none | `programmatic/custom-storage.ts` |
-| 14 | MCP client embed — Claude Desktop | stdio | — | — | `mcp-clients/claude-desktop.json` |
-| 15 | MCP client embed — VS Code | stdio | — | — | `mcp-clients/vscode.json` |
-| 16 | MCP client embed — networked (HTTP) | http | bearer | — | `mcp-clients/http-client.md` |
+| #   | Source mix                          | Transport | Inbound auth | Outbound (per-agent) auth | File                                                     |
+| --- | ----------------------------------- | --------- | ------------ | ------------------------- | -------------------------------------------------------- |
+| 1   | CLI only                            | stdio     | —            | none                      | [CLI scenarios](#1-cli-only)                             |
+| 2   | CLI only                            | http      | —            | none                      | [CLI scenarios](#1-cli-only)                             |
+| 3   | Env vars only                       | stdio     | —            | none                      | [Env-var scenarios](#2-env-vars-only)                    |
+| 4   | Env vars only                       | http      | bearer       | none                      | [Env-var scenarios](#2-env-vars-only)                    |
+| 5   | Config file only                    | stdio     | —            | bearer (per-agent)        | `configs/stdio-outbound-bearer.json`                     |
+| 6   | Config file only                    | http      | bearer       | mixed                     | `configs/http-full.json`                                 |
+| 7   | Config file only                    | http      | api_key      | none                      | `configs/http-apikey.json`                               |
+| 8   | Config file + CLI override          | http      | bearer       | mixed                     | [Mixed sources](#4-mixed-sources-the-real-world-pattern) |
+| 9   | Config file + env override          | http      | bearer       | mixed                     | [Mixed sources](#4-mixed-sources-the-real-world-pattern) |
+| 10  | Programmatic — minimal              | stdio     | —            | none                      | `programmatic/minimal.ts`                                |
+| 11  | Programmatic — HTTP + auth          | http      | bearer       | bearer                    | `programmatic/http-auth.ts`                              |
+| 12  | Programmatic — custom projector     | stdio     | —            | none                      | `programmatic/custom-projector.ts`                       |
+| 13  | Programmatic — custom storage       | http      | —            | none                      | `programmatic/custom-storage.ts`                         |
+| 14  | MCP client embed — Claude Desktop   | stdio     | —            | —                         | `mcp-clients/claude-desktop.json`                        |
+| 15  | MCP client embed — VS Code          | stdio     | —            | —                         | `mcp-clients/vscode.json`                                |
+| 16  | MCP client embed — networked (HTTP) | http      | bearer       | —                         | `mcp-clients/http-client.md`                             |
 
 ---
 
@@ -103,7 +103,7 @@ npx a2a-mcp-skillmap \
 
 ## 2. Env vars only
 
-Every CLI flag has an env var equivalent. See [`docs/cli-reference.md`](../docs/cli-reference.md) for the full list.
+See the [CLI reference](../docs/cli-reference.md) for settings with environment variable equivalents.
 
 ### Stdio, one agent
 
@@ -243,13 +243,13 @@ Result: agents from file, port from env, log level from env, response mode from 
 
 When you need to embed the bridge in a larger Node service or customize a subsystem.
 
-| File | Demonstrates |
-|---|---|
-| [`programmatic/minimal.ts`](programmatic/minimal.ts) | Smallest possible `createBridge` + stdio. |
-| [`programmatic/http-auth.ts`](programmatic/http-auth.ts) | HTTP transport with both inbound and outbound auth. |
-| [`programmatic/custom-projector.ts`](programmatic/custom-projector.ts) | Replace the default `ResponseProjector` with your own. |
-| [`programmatic/custom-storage.ts`](programmatic/custom-storage.ts) | Replace the in-memory `TaskStore` with a custom backend. |
-| [`programmatic/observability.ts`](programmatic/observability.ts) | Wire pino logger + telemetry listener + OpenTelemetry tracer. |
+| File                                                                   | Demonstrates                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------- |
+| [`programmatic/minimal.ts`](programmatic/minimal.ts)                   | Smallest possible `createBridge` + stdio.                     |
+| [`programmatic/http-auth.ts`](programmatic/http-auth.ts)               | HTTP transport with both inbound and outbound auth.           |
+| [`programmatic/custom-projector.ts`](programmatic/custom-projector.ts) | Replace the default `ResponseProjector` with your own.        |
+| [`programmatic/custom-storage.ts`](programmatic/custom-storage.ts)     | Replace the in-memory `TaskStore` with a custom backend.      |
+| [`programmatic/observability.ts`](programmatic/observability.ts)       | Wire pino logger + telemetry listener + OpenTelemetry tracer. |
 
 Run any of them with `tsx`:
 

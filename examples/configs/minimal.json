@@ -1,5 +1,3 @@
 {
-  "agents": [
-    { "url": "https://agent.example.com" }
-  ]
+  "agents": [{ "url": "https://agent.example.com" }]
 }

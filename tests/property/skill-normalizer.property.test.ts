@@ -46,16 +46,9 @@ function refValidate(schema: JS, value: unknown): boolean {
       return value.every((v) => refValidate(items, v));
     }
     case 'object': {
-      if (
-        typeof value !== 'object' ||
-        value === null ||
-        Array.isArray(value)
-      )
-        return false;
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
       const props = (schema['properties'] ?? {}) as Record<string, JS>;
-      const required = Array.isArray(schema['required'])
-        ? (schema['required'] as string[])
-        : [];
+      const required = Array.isArray(schema['required']) ? (schema['required'] as string[]) : [];
       const v = value as Record<string, unknown>;
       for (const key of required) {
         if (!(key in v)) return false;
@@ -101,13 +94,10 @@ const arraySchemaArb: fc.Arbitrary<JS> = primitiveSchemaArb.map((inner) => ({
 
 const objectSchemaArb: fc.Arbitrary<JS> = fc
   .record({
-    fields: fc.array(
-      fc.tuple(
-        fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/),
-        primitiveSchemaArb,
-      ),
-      { minLength: 1, maxLength: 4 },
-    ),
+    fields: fc.array(fc.tuple(fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/), primitiveSchemaArb), {
+      minLength: 1,
+      maxLength: 4,
+    }),
     additional: fc.boolean(),
     requiredRatio: fc.double({ min: 0, max: 1, noNaN: true }),
   })
@@ -161,20 +151,18 @@ function validValueFor(schema: JS): fc.Arbitrary<unknown> {
         Array.isArray(schema['required']) ? (schema['required'] as string[]) : [],
       );
       const shapeEntries = Object.entries(props);
-      return fc
-        .tuple(...shapeEntries.map(([, s]) => fc.option(validValueFor(s))))
-        .map((vals) => {
-          const obj: Record<string, unknown> = {};
-          shapeEntries.forEach(([key, _s], idx) => {
-            const v = vals[idx];
-            if (required.has(key)) {
-              obj[key] = v === null ? generateSample(props[key]!) : v;
-            } else if (v !== null) {
-              obj[key] = v;
-            }
-          });
-          return obj;
+      return fc.tuple(...shapeEntries.map(([, s]) => fc.option(validValueFor(s)))).map((vals) => {
+        const obj: Record<string, unknown> = {};
+        shapeEntries.forEach(([key, _s], idx) => {
+          const v = vals[idx];
+          if (required.has(key)) {
+            obj[key] = v === null ? generateSample(props[key]!) : v;
+          } else if (v !== null) {
+            obj[key] = v;
+          }
         });
+        return obj;
+      });
     }
     /* c8 ignore next 2 */
     default:

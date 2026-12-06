@@ -19,7 +19,8 @@ The bridge sits between an MCP client (trusted) and one or more A2A agents (part
 ## Authentication scope
 
 - **Inbound auth** is HTTP-only. The stdio transport has no authentication by design — the caller is a trusted local process.
-- **Outbound auth** is per-agent. One agent's compromised credential does not affect the others.
+- **Outbound auth** is per-agent and only sent to the configured URL origin. Endpoints on other origins require an explicit `allowedHosts` entry and receive no configured credentials. For agents that should only use public endpoints, set `blockPrivateNetworks: true`.
+- **Inbound HTTP** checks the request Host and any supplied Origin. Non-loopback binding requires inbound authentication. For Docker, set `http.host: "0.0.0.0"` only with inbound auth, configure the allowed Host and Origin values, and terminate TLS at your proxy for network access.
 - Constant-time comparison is used for bearer/API-key validation in `safeEqual()` to avoid timing oracles.
 
 ## Input validation
@@ -32,7 +33,7 @@ The bridge sits between an MCP client (trusted) and one or more A2A agents (part
 
 - Long-running tasks are tracked in-memory with a configurable retention window (`taskRetentionMs`, default 1 h). Terminal tasks are evicted on interval or on access.
 - Agent card fetches retry with bounded `retry.maxAttempts` and exponential backoff — no unbounded retry loops.
-- The HTTP transport uses Express's default 4 MB body limit.
+- The bridge sets a 4 MB HTTP body limit, caps stateful HTTP sessions, and evicts idle sessions.
 
 ## Vulnerability reporting
 

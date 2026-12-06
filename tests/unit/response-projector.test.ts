@@ -1,15 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { DefaultResponseProjector } from '../../src/core/response-projector.js';
-import type {
-  CanonicalResult,
-  ProjectionContext,
-} from '../../src/types/index.js';
+import type { CanonicalResult, ProjectionContext } from '../../src/types/index.js';
 
 const projector = new DefaultResponseProjector();
 
-function ctx(
-  mode: 'structured' | 'compact' | 'artifact' | 'raw',
-): ProjectionContext {
+function ctx(mode: 'structured' | 'compact' | 'artifact' | 'raw'): ProjectionContext {
   return { mode, toolName: 't', correlationId: 'c' };
 }
 
@@ -55,7 +50,7 @@ describe('DefaultResponseProjector', () => {
     expect(text).toContain('s');
   });
 
-  it('raw mode with a single artifact emits that artifact\'s data verbatim', () => {
+  it("raw mode with a single artifact emits that artifact's data verbatim", () => {
     const out = projector.project(RESULT, ctx('raw'));
     const text = (out.content[0] as { text: string }).text;
     expect(text).toBe(JSON.stringify({ k: 1 }));
@@ -71,9 +66,7 @@ describe('DefaultResponseProjector', () => {
       ],
     };
     const out = projector.project(multi, ctx('raw'));
-    expect((out.content[0] as { text: string }).text).toBe(
-      JSON.stringify([{ a: 1 }, { b: 2 }]),
-    );
+    expect((out.content[0] as { text: string }).text).toBe(JSON.stringify([{ a: 1 }, { b: 2 }]));
   });
 
   it('raw mode with no artifacts emits an empty array', () => {
@@ -123,9 +116,7 @@ describe('DefaultResponseProjector', () => {
       ],
     };
     const out = projector.project(r, ctx('artifact'));
-    expect(out.content).toEqual([
-      { type: 'text', text: '2026-04-24T00:00:00.000Z' },
-    ]);
+    expect(out.content).toEqual([{ type: 'text', text: '2026-04-24T00:00:00.000Z' }]);
     expect(out.structuredContent).toBeUndefined();
   });
 
@@ -190,9 +181,7 @@ describe('DefaultResponseProjector', () => {
       ],
     };
     const out = projector.project(r, ctx('artifact'));
-    expect(out.content).toEqual([
-      { type: 'image', data: 'QkFTRTY0', mimeType: 'image/png' },
-    ]);
+    expect(out.content).toEqual([{ type: 'image', data: 'QkFTRTY0', mimeType: 'image/png' }]);
   });
 
   it('artifact mode emits an audio block for inline-bytes audio files', () => {
@@ -213,9 +202,7 @@ describe('DefaultResponseProjector', () => {
       ],
     };
     const out = projector.project(r, ctx('artifact'));
-    expect(out.content).toEqual([
-      { type: 'audio', data: 'QkFTRTY0', mimeType: 'audio/mpeg' },
-    ]);
+    expect(out.content).toEqual([{ type: 'audio', data: 'QkFTRTY0', mimeType: 'audio/mpeg' }]);
   });
 
   it('artifact mode emits a resource_link for URI file parts', () => {
@@ -308,9 +295,7 @@ describe('DefaultResponseProjector', () => {
       artifacts: [{ type: 'application/json', data: { unknown: 'shape' } }],
     };
     const out = projector.project(r, ctx('artifact'));
-    expect(out.content).toEqual([
-      { type: 'text', text: '{"unknown":"shape"}' },
-    ]);
+    expect(out.content).toEqual([{ type: 'text', text: '{"unknown":"shape"}' }]);
   });
 
   it('artifact mode emits an empty text block for zero-artifact results', () => {

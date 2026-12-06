@@ -13,19 +13,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type {
-  AgentExecutor,
-  ExecutionEventBus,
-  RequestContext,
-} from '@a2a-js/sdk/server';
+import type { AgentExecutor, ExecutionEventBus, RequestContext } from '@a2a-js/sdk/server';
 import type { Artifact, Message, TaskStatusUpdateEvent } from '@a2a-js/sdk';
-import {
-  currentTime,
-  runCommand,
-  slowReport,
-  SUPPORTED_COMMANDS,
-  type Command,
-} from './skills.js';
+import { currentTime, runCommand, slowReport, SUPPORTED_COMMANDS, type Command } from './skills.js';
 
 // ---------------------------------------------------------------------------
 // Shape of the routed call
@@ -106,11 +96,7 @@ function statusUpdate(
   };
 }
 
-function replyMessage(
-  contextId: string,
-  taskId: string,
-  text: string,
-): Message {
+function replyMessage(contextId: string, taskId: string, text: string): Message {
   return {
     kind: 'message',
     messageId: randomUUID(),
@@ -141,13 +127,7 @@ export class SampleAgentExecutor implements AgentExecutor {
 
     // ---- Error path: unknown routing. Also a plain Message, no Task. ----
     if (routed.kind === 'unknown') {
-      bus.publish(
-        replyMessage(
-          ctx.contextId,
-          ctx.taskId,
-          `sample-agent: ${routed.reason}`,
-        ),
-      );
+      bus.publish(replyMessage(ctx.contextId, ctx.taskId, `sample-agent: ${routed.reason}`));
       bus.finished();
       return;
     }
@@ -167,12 +147,7 @@ export class SampleAgentExecutor implements AgentExecutor {
     try {
       if (routed.kind === 'run_command') {
         bus.publish(
-          statusUpdate(
-            ctx.taskId,
-            ctx.contextId,
-            'working',
-            `running ${routed.command}`,
-          ),
+          statusUpdate(ctx.taskId, ctx.contextId, 'working', `running ${routed.command}`),
         );
         const stdout = await runCommand(routed.command);
         if (this.cancelled.has(ctx.taskId)) return;
@@ -184,13 +159,7 @@ export class SampleAgentExecutor implements AgentExecutor {
           lastChunk: true,
         });
         bus.publish(
-          statusUpdate(
-            ctx.taskId,
-            ctx.contextId,
-            'completed',
-            `finished ${routed.command}`,
-            true,
-          ),
+          statusUpdate(ctx.taskId, ctx.contextId, 'completed', `finished ${routed.command}`, true),
         );
       } else {
         // slow_report — streaming progress.
@@ -206,27 +175,15 @@ export class SampleAgentExecutor implements AgentExecutor {
               artifact: textArtifact(next.value),
               lastChunk: true,
             });
-            bus.publish(
-              statusUpdate(
-                ctx.taskId,
-                ctx.contextId,
-                'completed',
-                'report ready',
-                true,
-              ),
-            );
+            bus.publish(statusUpdate(ctx.taskId, ctx.contextId, 'completed', 'report ready', true));
             break;
           }
-          bus.publish(
-            statusUpdate(ctx.taskId, ctx.contextId, 'working', next.value),
-          );
+          bus.publish(statusUpdate(ctx.taskId, ctx.contextId, 'working', next.value));
         }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      bus.publish(
-        statusUpdate(ctx.taskId, ctx.contextId, 'failed', msg, true),
-      );
+      bus.publish(statusUpdate(ctx.taskId, ctx.contextId, 'failed', msg, true));
     } finally {
       bus.finished();
     }

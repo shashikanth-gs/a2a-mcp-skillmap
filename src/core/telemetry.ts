@@ -221,7 +221,10 @@ export async function startClientSpan(
       end(error?: unknown) {
         try {
           if (error !== undefined) {
-            span.setStatus?.({ code: 2, message: error instanceof Error ? error.message : String(error) });
+            span.setStatus?.({
+              code: 2,
+              message: error instanceof Error ? error.message : String(error),
+            });
           }
           span.end();
         } catch {

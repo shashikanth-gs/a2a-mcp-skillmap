@@ -12,9 +12,7 @@ import {
 } from '../../src/index.js';
 
 const config: BridgeConfig = {
-  agents: [
-    { url: 'https://agent.example.com', auth: { mode: 'none' } },
-  ],
+  agents: [{ url: 'https://agent.example.com', auth: { mode: 'none' } }],
   transport: 'stdio',
   responseMode: 'structured',
   syncBudgetMs: 30000,

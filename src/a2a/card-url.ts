@@ -14,6 +14,27 @@
  * @module a2a/card-url
  */
 
+export function parseAgentUrl(value: string, base?: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    throw new Error('Invalid agent URL');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Agent URLs must use HTTP or HTTPS without user information');
+  }
+  return url;
+}
+
+export function formatAgentOrigin(value: string): string {
+  try {
+    return parseAgentUrl(value).origin;
+  } catch {
+    return '(invalid agent URL)';
+  }
+}
+
 const EXPLICIT_CARD_RE = /\.(json|yaml|yml)$/i;
 const CANDIDATE_PATHS = ['.well-known/agent-card.json', '.well-known/agent.json'] as const;
 
@@ -22,6 +43,8 @@ export interface ResolvedCard {
   cardUrl: string;
   /** The raw response body (decoded as text). */
   cardText: string;
+  requestUrl?: string;
+  etag?: string;
 }
 
 export class CardUrlResolutionError extends Error {
@@ -29,16 +52,15 @@ export class CardUrlResolutionError extends Error {
   public readonly input: string;
   public readonly attempts: Array<{ url: string; status?: number; error?: string }>;
 
-  constructor(
-    input: string,
-    attempts: Array<{ url: string; status?: number; error?: string }>,
-  ) {
+  constructor(input: string, attempts: Array<{ url: string; status?: number; error?: string }>) {
     const summary = attempts
       .map((a) =>
-        a.status !== undefined ? `${a.url} → ${a.status}` : `${a.url} → ${a.error}`,
+        a.status !== undefined
+          ? `${new URL(a.url).pathname} returned HTTP ${a.status}`
+          : `${new URL(a.url).pathname} failed (${a.error})`,
       )
       .join('; ');
-    super(`Could not fetch agent card from ${input}: ${summary}`);
+    super(`Could not fetch agent card from ${new URL(input).origin}: ${summary}`);
     this.name = 'CardUrlResolutionError';
     this.input = input;
     this.attempts = attempts;
@@ -58,21 +80,40 @@ function joinPath(baseUrl: string, path: string): string {
 export async function resolveCardUrl(
   input: string,
   fetchImpl: typeof fetch = fetch,
+  headers: HeadersInit = { Accept: 'application/json' },
+  cached?: ResolvedCard,
 ): Promise<ResolvedCard> {
-  const candidates = EXPLICIT_CARD_RE.test(input)
-    ? [input]
-    : CANDIDATE_PATHS.map((p) => joinPath(input, p));
+  const source = parseAgentUrl(input);
+  const candidates = EXPLICIT_CARD_RE.test(source.pathname)
+    ? [source.href]
+    : CANDIDATE_PATHS.map((path) => {
+        const candidate = new URL(source.href);
+        candidate.pathname = joinPath(source.pathname, path);
+        return candidate.href;
+      });
 
   const attempts: Array<{ url: string; status?: number; error?: string }> = [];
 
   for (const url of candidates) {
     try {
-      const response = await fetchImpl(url, {
-        headers: { Accept: 'application/json' },
-      });
-      if (response.ok) {
-        return { cardUrl: url, cardText: await response.text() };
+      const conditional = cached?.requestUrl === url && cached.etag ? cached : undefined;
+      const requestHeaders = new Headers(headers);
+      if (conditional?.etag) requestHeaders.set('If-None-Match', conditional.etag);
+      let response = await fetchImpl(url, { headers: requestHeaders });
+      if (conditional && response.status === 304) {
+        if ((response.url || url) === conditional.cardUrl) return conditional;
+        // The same request was redirected to a different resource.
+        response = await fetchImpl(url, { headers });
       }
+      if (response.ok) {
+        return {
+          cardUrl: response.url || url,
+          cardText: await response.text(),
+          requestUrl: url,
+          etag: response.headers?.get('etag') ?? undefined,
+        };
+      }
+      await response.body?.cancel();
       attempts.push({ url, status: response.status });
     } catch (err) {
       attempts.push({

@@ -7,6 +7,7 @@
  * @module auth/outbound
  */
 
+import { formatAgentOrigin } from '../../a2a/card-url.js';
 import type { AgentAuthProvider } from '../../types/index.js';
 
 const REDACTED = '[REDACTED]';
@@ -83,14 +84,29 @@ export class OutboundAuthMisconfiguredError extends Error {
 export function createAgentAuth(
   config: AgentAuthConfig,
   agentUrl: string,
+  headers?: Record<string, string>,
 ): AgentAuthProvider {
+  const auth = createCredentialAuth(config, agentUrl);
+  if (!headers) return auth;
+  return {
+    applyAuth(target) {
+      Object.assign(target, headers);
+      auth.applyAuth(target);
+    },
+    redactedDescription() {
+      return `${auth.redactedDescription()} + custom headers ${REDACTED}`;
+    },
+  };
+}
+
+function createCredentialAuth(config: AgentAuthConfig, agentUrl: string): AgentAuthProvider {
   switch (config.mode) {
     case 'none':
       return new NoopAgentAuth();
     case 'bearer':
       if (!config.token) {
         throw new OutboundAuthMisconfiguredError(
-          `agent ${agentUrl}: auth mode=bearer requires token`,
+          `agent ${formatAgentOrigin(agentUrl)}: auth mode=bearer requires token`,
           agentUrl,
         );
       }
@@ -98,7 +114,7 @@ export function createAgentAuth(
     case 'api_key':
       if (!config.token) {
         throw new OutboundAuthMisconfiguredError(
-          `agent ${agentUrl}: auth mode=api_key requires token`,
+          `agent ${formatAgentOrigin(agentUrl)}: auth mode=api_key requires token`,
           agentUrl,
         );
       }
