@@ -225,12 +225,11 @@ describe('DefaultA2ADispatcher trace forwarding', () => {
 // ---------------------------------------------------------------------------
 
 function fakeOtel() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const calls: Array<{
     name: string;
     kind?: number;
     attributes?: Record<string, unknown>;
-    parent: any;
+    parent: unknown;
   }> = [];
   const status: Array<{ code: number; message?: string }> = [];
   let ended = 0;
