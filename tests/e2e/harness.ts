@@ -16,6 +16,7 @@ import { vi } from 'vitest';
 
 const CLI = fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url));
 const WRAPPER = fileURLToPath(new URL('./fixture/fake-wrapper-server.mjs', import.meta.url));
+const SDK_AGENT = fileURLToPath(new URL('./sdk-agent.mjs', import.meta.url));
 const CONNECT_TIMEOUT_MS = 5_000;
 
 interface ProviderEvent {
@@ -23,6 +24,9 @@ interface ProviderEvent {
   taskId: string;
   contextId: string;
   text: string;
+  /** Reported by the SDK agent only: the parts it received and whether the task already existed. */
+  parts?: Array<{ text?: string; data?: unknown }>;
+  continued?: boolean;
 }
 
 type FixtureMessage = ProviderEvent | { type: 'ready'; port: number };
@@ -54,14 +58,28 @@ function observeProcess(child: ChildProcess) {
   };
 }
 
-export async function startWrapper(
+export function startWrapper(
   options: {
     mode?: 'auto' | 'ask' | 'allow-all';
     port?: number;
     interactionTimeoutMs?: number;
   } = {},
 ) {
-  const child = fork(WRAPPER, [JSON.stringify({ mode: 'ask', ...options })], {
+  return startAgent(WRAPPER, { mode: 'ask', ...options });
+}
+
+/**
+ * Start an A2A agent built on the official `@a2a-js/sdk` server alone. It
+ * shares no code with a2a-wrapper.
+ */
+export function startSdkAgent(
+  options: { streaming?: boolean; restOnly?: boolean; legacyOnly?: boolean; port?: number } = {},
+) {
+  return startAgent(SDK_AGENT, options);
+}
+
+async function startAgent(file: string, options: object) {
+  const child = fork(file, [JSON.stringify(options)], {
     execArgv: [],
     env: getDefaultEnvironment(),
     silent: true,
@@ -77,7 +95,7 @@ export async function startWrapper(
     await vi.waitFor(
       () => {
         process.checkRunning();
-        if (port === undefined) throw new Error('Wrapper did not report its listening port');
+        if (port === undefined) throw new Error('Agent did not report its listening port');
       },
       { timeout: CONNECT_TIMEOUT_MS },
     );
@@ -111,6 +129,18 @@ async function buildCliArgs(url: string, options: BridgeOptions) {
   }
 }
 
+/**
+ * Every bridge used in a test must leave its MCP client without protocol
+ * errors, for example a progress notification that arrives after the result.
+ */
+function assertNoClientErrors(errors: Error[]) {
+  if (errors.length > 0) {
+    throw new Error(
+      'The MCP client reported protocol errors: ' + errors.map((e) => e.message).join('; '),
+    );
+  }
+}
+
 function makeClient(capabilities?: ClientCapabilities) {
   return new Client({ name: 'skillmap-e2e', version: '1.0.0' }, { capabilities });
 }
@@ -130,11 +160,13 @@ export async function startStdioBridge(url: string, options: BridgeOptions = {})
   const client = makeClient(options.capabilities);
   client.onerror = (error) => errors.push(error);
   const stop = async () => {
+    const seen = [...errors];
     try {
       await client.close();
     } finally {
       await cleanup();
     }
+    assertNoClientErrors(seen);
   };
   try {
     await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
@@ -167,13 +199,17 @@ export async function startHttpBridge(url: string, options: BridgeOptions = {}) 
   const endpoint = new URL('http://127.0.0.1:' + port + '/mcp');
   const transport = new StreamableHTTPClientTransport(endpoint);
   const client = makeClient(options.capabilities);
+  const errors: Error[] = [];
+  client.onerror = (error) => errors.push(error);
   const stop = async () => {
+    const seen = [...errors];
     try {
       await client.close();
     } finally {
       await running.stop();
       await cleanup();
     }
+    assertNoClientErrors(seen);
   };
   try {
     await vi.waitFor(
@@ -188,7 +224,7 @@ export async function startHttpBridge(url: string, options: BridgeOptions = {}) 
       { timeout: CONNECT_TIMEOUT_MS },
     );
     await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-    return { client, endpoint, stop };
+    return { client, errors, endpoint, stop };
   } catch (error) {
     await stop();
     throw error;

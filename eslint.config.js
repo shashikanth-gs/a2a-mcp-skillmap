@@ -29,7 +29,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['tests/e2e/fixture/*.mjs'],
+    files: ['tests/e2e/fixture/*.mjs', 'tests/e2e/*.mjs', 'scripts/*.mjs'],
     languageOptions: {
       parserOptions: { project: false },
     },

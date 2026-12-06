@@ -24,6 +24,13 @@ async function withBridge(
   }
 }
 
+/** What a person does with the agent's question: copy the reply it asks for. */
+function approvalReply(question: string): string {
+  const example = /for example `([^`]+)`/.exec(question)?.[1];
+  if (!example) throw new Error('The agent did not say how to approve: ' + question);
+  return example;
+}
+
 function identity(result: CallToolResult) {
   expect(result.isError).not.toBe(true);
   return result.structuredContent as {
@@ -31,7 +38,7 @@ function identity(result: CallToolResult) {
     taskState: string;
     sessionId: string;
     a2aTaskId: string;
-    waiting: { interactionId: string };
+    waiting: { message: string; messageId: string; parts: Array<{ kind: string; data?: unknown }> };
   };
 }
 
@@ -100,28 +107,44 @@ describe('A2A task lifecycle through the built CLI', () => {
     },
   );
 
-  test.each(['once', 'no'])(
-    'sends an explicit %s reply on the same waiting task',
-    async (optionId) => {
+  test.each([
+    ['a text message', 'approve', 'once'],
+    ['a text message', 'Reject', 'no'],
+    ['a data part', undefined, 'no'],
+  ] as const)(
+    'answers an approval with %s (%s) on the same waiting task',
+    async (_kind, text, optionId) => {
       await withBridge([], async ({ client }) => {
         const waiting = identity(
           await client.callTool({ name: SKILL, arguments: { message: 'approve fixture' } }),
         );
+        // The request is the agent's A2A status message, passed through unchanged.
         expect(waiting).toMatchObject({
           taskState: 'input-required',
           waiting: {
-            kind: 'permission',
-            risk: 'medium',
-            options: expect.arrayContaining([expect.objectContaining({ id: optionId })]),
+            message: expect.stringContaining('Allow updating the fixture?'),
+            messageId: expect.any(String),
+            parts: expect.arrayContaining([expect.objectContaining({ kind: 'text' })]),
           },
         });
+        // A structured answer is whatever the agent's own data part asks for; the
+        // MCP client reads it from `waiting.parts` and sends a data part back.
+        const offered = waiting.waiting.parts.find((part) => part.kind === 'data')?.data as
+          | { interactionId: string }
+          | undefined;
         const reply = await client.callTool({
           name: 'task_reply',
-          arguments: {
-            taskId: waiting.taskId,
-            interactionId: waiting.waiting.interactionId,
-            optionId,
-          },
+          arguments:
+            text !== undefined
+              ? {
+                  taskId: waiting.taskId,
+                  // To approve, the agent's text asks for the option number and a code.
+                  message: text === 'approve' ? approvalReply(waiting.waiting.message) : text,
+                }
+              : {
+                  taskId: waiting.taskId,
+                  data: { interactionId: offered?.interactionId, optionId },
+                },
         });
         expect(identity(reply)).toMatchObject({
           taskId: waiting.taskId,
@@ -130,6 +153,7 @@ describe('A2A task lifecycle through the built CLI', () => {
           taskState: 'completed',
         });
         expect(JSON.stringify(reply.content)).toContain('approval outcome:');
+        expect(JSON.stringify(reply.content)).toContain(optionId);
       });
     },
   );

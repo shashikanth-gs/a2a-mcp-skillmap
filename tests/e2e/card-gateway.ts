@@ -7,6 +7,8 @@ export async function startCardGateway(
     restOnly?: boolean;
     breakFirstStream?: boolean;
     preserveInterfaceOrigin?: boolean;
+    /** Rewrite `capabilities.streaming` in the served card. */
+    streaming?: boolean;
   } = {},
 ) {
   const requests: Array<{ path: string; headers: IncomingHttpHeaders }> = [];
@@ -32,6 +34,8 @@ export async function startCardGateway(
           card.skills = card.skills.filter(({ id }: { id: string }) => exposedSkills?.includes(id));
         const replaceOrigin = (url: string): string =>
           options.preserveInterfaceOrigin ? url : url.replace(wrapperUrl, gatewayUrl);
+        if (options.streaming !== undefined && card.capabilities)
+          card.capabilities.streaming = options.streaming;
         if (card.url) card.url = replaceOrigin(card.url);
         if (card.additionalInterfaces) {
           card.additionalInterfaces = card.additionalInterfaces.map((item: { url: string }) => ({
