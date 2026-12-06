@@ -46,7 +46,7 @@ flowchart TB
     A["Sample agent card"]
     B["Skillmap"]
     C["MCP client"]
-    A -->|"Discovers skill: current_time"| B
+    A -->|"Advertises current_time"| B
     B -->|"Registers one MCP tool"| C
 ```
 

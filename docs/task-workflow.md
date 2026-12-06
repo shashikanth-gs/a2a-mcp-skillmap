@@ -2,18 +2,6 @@
 
 Use the skill tool for the initial request. If the bridge returns a task handle, keep its `taskId` for task operations. Keep `sessionId` to continue the agent conversation in a later skill call.
 
-```mermaid
-flowchart TB
-    Call["Call an MCP skill tool"] --> Settle{"What did the agent return?"}
-    Settle -->|"Completed"| Output["Read the result"]
-    Settle -->|"Running after sync budget"| Handle["Keep taskId"]
-    Settle -->|"input-required"| Wait["Review waiting options"]
-    Settle -->|"auth-required"| Auth["Authenticate with the agent"]
-    Handle -->|"task_status or task_result"| Settle
-    Handle -->|"task_cancel"| Cancel["Request remote cancellation"]
-    Wait -->|"Explicit reply or form answer"| Settle
-```
-
 ## Track long-running work
 
 The sync budget defaults to 30 seconds. Tune it with `--sync-budget-ms` or the config key `syncBudgetMs`. Set it to `0` to wait without a bridge sync budget. Agent request timeouts still apply.
@@ -30,6 +18,13 @@ For an agent that supports streaming, Skillmap keeps receiving updates after ret
 ## Answer a paused task
 
 An `input-required` result contains `taskId` and a `waiting` object. Review the question or permission request and its options before replying. If the agent offers an explicit choice, send the IDs from that result:
+
+```mermaid
+flowchart TB
+    Wait["Agent asks for input"] --> Review["Read waiting options"]
+    Review --> Reply["Answer on the same task"]
+    Reply -->|"If still running"| Result["Check task_result"]
+```
 
 ```json
 {
