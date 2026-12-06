@@ -128,7 +128,9 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
     };
     try {
       const result = await runWithOutboundTrace(carrier, async () => {
-        if (this.cards.get(params.agentUrl)?.capabilities?.streaming) {
+        // A continuation stream may initially replay the input-required status
+        // it is answering. Use sendMessage to receive the post-reply state.
+        if (!params.reply && this.cards.get(params.agentUrl)?.capabilities?.streaming) {
           return dispatchStreaming(
             client,
             request,

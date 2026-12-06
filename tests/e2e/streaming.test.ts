@@ -15,12 +15,14 @@ describe('A2A streaming against the real wrapper', () => {
       try {
         const bridge = await startStdioBridge(gateway.url, { args: ['--sync-budget-ms', '850'] });
         try {
-          const started = await bridge.client.callTool({
-            name: skill,
-            arguments: { message: 'slow task' },
-          });
+          const messages: string[] = [];
+          const started = await bridge.client.callTool(
+            { name: skill, arguments: { message: 'slow task' } },
+            undefined,
+            { onprogress: ({ message }) => { if (message) messages.push(message); } },
+          );
           expect(started.structuredContent).toMatchObject({ taskState: 'running' });
-          await expect.poll(bridge.getStderr).toContain('step ');
+          expect(messages.some((message) => message.startsWith('step '))).toBe(true);
           const taskId = started.structuredContent?.taskId;
           expect(taskId).toBeTypeOf('string');
           await expect
@@ -49,6 +51,30 @@ describe('A2A streaming against the real wrapper', () => {
         }
       } finally {
         await gateway.stop();
+      }
+    } finally {
+      await wrapper.stop();
+    }
+  });
+
+  test('task_cancel reaches a running provider after returning a task handle', async () => {
+    const wrapper = await startWrapper();
+    try {
+      const bridge = await startStdioBridge(wrapper.url, { args: ['--sync-budget-ms', '150'] });
+      try {
+        const started = await bridge.client.callTool({
+          name: skill, arguments: { message: 'slow explicit cancel' },
+        });
+        const taskId = started.structuredContent?.taskId;
+        expect(taskId).toBeTypeOf('string');
+        await expect.poll(() => wrapper.events).toContainEqual(expect.objectContaining({ type: 'run' }));
+        const cancelled = await bridge.client.callTool({
+          name: 'task_cancel', arguments: { taskId },
+        });
+        expect(cancelled.structuredContent?.taskState).toBe('cancelled');
+        await expect.poll(() => wrapper.events).toContainEqual(expect.objectContaining({ type: 'aborted' }));
+      } finally {
+        await bridge.stop();
       }
     } finally {
       await wrapper.stop();

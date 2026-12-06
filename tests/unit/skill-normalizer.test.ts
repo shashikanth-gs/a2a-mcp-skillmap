@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 import {
   SkillNormalizationError,
   jsonSchemaToZod,
@@ -13,6 +14,7 @@ describe('jsonSchemaToZod — supported constructs', () => {
     const schema = jsonSchemaToZod({ type: 'integer' }, 'skill');
     expect(schema.safeParse(2 ** 53).success).toBe(true);
     expect(schema.safeParse(1.5).success).toBe(false);
+    expect(z.toJSONSchema(schema).type).toBe('integer');
   });
 
   it('accepts a simple object with required + optional properties', () => {

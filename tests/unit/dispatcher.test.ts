@@ -136,33 +136,35 @@ describe('DefaultA2ADispatcher', () => {
 
 describe('A2A task operations', () => {
   const params = { agentUrl: 'https://worker.example', a2aTaskId: 'remote', correlationId: 'test' };
-  const task = {
-    kind: 'task' as const,
+  const task = Task.fromJSON({
     id: 'remote',
     contextId: 'session',
-    status: { state: 'working' },
-  };
+    status: { state: 'TASK_STATE_WORKING' },
+  });
 
-  it('reads a parked authentication request from the task RPC result', async () => {
-    const message = {
-      kind: 'message',
-      role: 'agent',
-      parts: [{ kind: 'text', text: 'Sign in to the agent' }],
-    };
+  it('reads a parked authentication request from the task result', async () => {
+    const parked = Task.fromJSON({
+      id: 'remote',
+      contextId: 'session',
+      status: {
+        state: 'TASK_STATE_AUTH_REQUIRED',
+        message: { role: 'ROLE_AGENT', parts: [{ text: 'Sign in to the agent' }] },
+      },
+    });
     const client = {
-      getTask: async () => ({ result: { ...task, status: { state: 'auth-required', message } } }),
-    } as unknown as A2AClient;
+      getTask: async () => parked,
+    } as unknown as Client;
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.getTask(params)).resolves.toMatchObject({
       state: 'auth-required',
-      waiting: { message: 'Sign in to the agent', parts: message.parts },
+      waiting: { message: 'Sign in to the agent', parts: [{ kind: 'text', text: 'Sign in to the agent' }] },
     });
   });
 
   it('distinguishes task lookup failures from remote task results', async () => {
     const client = {
-      getTask: async () => ({ error: { message: 'not available yet' } }),
-    } as unknown as A2AClient;
+      getTask: async () => { throw new Error('not available yet'); },
+    } as unknown as Client;
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.getTask(params)).resolves.toMatchObject({
       kind: 'error',
@@ -172,9 +174,13 @@ describe('A2A task operations', () => {
 
   it('reports remote completion if cancellation loses the race', async () => {
     const client = {
-      cancelTask: async () => ({ error: { message: 'already terminal' } }),
-      getTask: async () => ({ result: { ...task, status: { state: 'completed' } } }),
-    } as unknown as A2AClient;
+      cancelTask: async () => { throw new Error('already terminal'); },
+      getTask: async () => Task.fromJSON({
+        id: 'remote',
+        contextId: 'session',
+        status: { state: 'TASK_STATE_COMPLETED' },
+      }),
+    } as unknown as Client;
     const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => client });
     await expect(dispatcher.cancelTask(params)).resolves.toMatchObject({
       kind: 'final',
@@ -184,11 +190,9 @@ describe('A2A task operations', () => {
 
   it('sends structured decisions as an A2A data part', async () => {
     const reply = { interactionId: 'choice', optionId: 'no' };
-    const sendMessage = vi.fn(async () => ({
-      result: { ...task, status: { state: 'completed' } },
-    }));
+    const sendMessage = vi.fn(async () => task);
     const dispatcher = new DefaultA2ADispatcher({
-      clientFactory: () => ({ sendMessage }) as unknown as A2AClient,
+      clientFactory: () => ({ sendMessage }) as unknown as Client,
     });
     await dispatcher.dispatch({
       ...params,
@@ -197,12 +201,12 @@ describe('A2A task operations', () => {
       contextId: task.contextId,
       reply,
     });
-    expect(sendMessage).toHaveBeenCalledWith({
+    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
       message: expect.objectContaining({
-        parts: [{ kind: 'data', data: reply }],
+        parts: [expect.objectContaining({ content: { $case: 'data', value: reply } })],
         contextId: 'session',
         taskId: 'remote',
       }),
-    });
+    }), expect.any(Object));
   });
 });

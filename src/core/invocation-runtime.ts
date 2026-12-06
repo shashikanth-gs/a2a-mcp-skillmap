@@ -39,7 +39,7 @@ import { createLogger, type Logger } from './logger.js';
  * Returns true when a skill should be invoked via a plain-text A2A part
  * rather than a structured data part. This applies when:
  *   - The skill declares no inputSchema (untyped), AND
- *   - The skill's inputModes are absent or exclusively `text/plain`.
+ *   - The skill's inputModes are absent or exclusively plain text.
  *
  * An absent inputModes list is treated as text-only: if the agent didn't
  * declare structured input modes, we assume it handles free-form text.
@@ -48,7 +48,7 @@ function isTextOnlySkill(skill: ResolvedSkill): boolean {
   if (skill.inputSchema) return false; // structured schema → use data part
   const modes = skill.inputModes;
   if (!modes || modes.length === 0) return true; // no modes declared → default to text
-  return modes.every((m) => m === 'text/plain');
+  return modes.every((m) => m === 'text/plain' || m === 'text');
 }
 
 // ---------------------------------------------------------------------------
