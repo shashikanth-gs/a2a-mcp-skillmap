@@ -1,12 +1,14 @@
 {
   "agents": [
     {
+      "name": "agent-a",
       "url": "https://agent-a.example.com",
-      "auth": { "mode": "bearer", "token": "replace-with-agent-a-token" }
+      "auth": { "mode": "bearer", "token": "${AGENT_A_TOKEN}" }
     },
     {
+      "name": "agent-b",
       "url": "https://agent-b.example.com",
-      "auth": { "mode": "bearer", "token": "replace-with-agent-b-token" }
+      "auth": { "mode": "bearer", "token": "${AGENT_B_TOKEN}" }
     }
   ],
   "transport": "stdio",

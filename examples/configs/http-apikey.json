@@ -5,7 +5,7 @@
     "port": 3000,
     "inboundAuth": {
       "mode": "api_key",
-      "token": "replace-with-mcp-api-key",
+      "token": "${MCP_BRIDGE_API_KEY}",
       "headerName": "X-API-Key"
     }
   },

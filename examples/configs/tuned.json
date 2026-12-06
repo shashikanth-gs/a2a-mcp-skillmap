@@ -2,8 +2,10 @@
   "agents": [{ "url": "https://agent-a.example.com" }, { "url": "https://agent-b.example.com" }],
   "transport": "stdio",
   "responseMode": "compact",
+  "fallbackTool": "none",
   "syncBudgetMs": 60000,
   "taskRetentionMs": 7200000,
+  "maxTasks": 500,
   "retry": {
     "maxAttempts": 5,
     "initialDelayMs": 250
