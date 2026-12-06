@@ -17,6 +17,8 @@ Only applies when `transport=http`. Configure via `http.inboundAuth`:
 
 The HTTP listener defaults to `127.0.0.1`. Set `http.host` or `--host` to change the bind address. A non-loopback bind requires bearer or API-key authentication. Set `http.allowedHosts` to the exact public Host authorities (including any port) used by your clients or reverse proxy. Browser clients on other origins need their exact origin in `http.allowedOrigins`. Keep the listener on loopback behind a local proxy when possible.
 
+For browser or desktop MCP clients that support form elicitation over HTTP, set `http.stateful` to `true`. Clients keep the `Mcp-Session-Id` header from initialization for subsequent calls and can terminate with `DELETE /mcp`. The bridge holds up to 256 HTTP sessions per process, and idle sessions expire after 30 minutes. This setting controls the MCP connection. Agent conversation continuity still uses the tool's `sessionId` argument.
+
 ```json
 "http": {
   "port": 3000,

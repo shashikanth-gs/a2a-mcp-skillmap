@@ -32,7 +32,7 @@ export function createStdioAdapter(
   options: StdioAdapterOptions = {},
 ): StdioAdapter {
   const server = new McpServer(options.info ?? defaultServerInfo);
-  registerBridgeTools(server, engine);
+  registerBridgeTools(server, engine, { elicitation: true });
   const transport = new StdioServerTransport();
 
   return {

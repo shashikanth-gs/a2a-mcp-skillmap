@@ -133,7 +133,7 @@ export function createHttpAdapter(
 
   function createSession(id?: string): HttpSession {
     const sessionServer = new McpServer(info);
-    registerBridgeTools(sessionServer, engine);
+    registerBridgeTools(sessionServer, engine, { elicitation: Boolean(id) });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: id ? () => id : undefined,
       ...(id ? { onsessionclosed: () => { sessions.delete(id); } } : {}),

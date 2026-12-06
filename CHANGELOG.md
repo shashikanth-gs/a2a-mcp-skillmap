@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
 
 ### Added
+- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - Use A2A streaming for agents that advertise it, preserving task state across the sync budget and reconnecting interrupted subscriptions. A2A status text is available for MCP progress notifications and is logged when a progress callback is absent.
 - Discover A2A v1.0 and v0.3 cards and use JSON-RPC or REST via the A2A SDK 1.x. An agent can explicitly select a protocol version or prefer a transport.
 - Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Remote cancellation.** `task_cancel` sends A2A cancellation and reports the resulting state. Requests made before acknowledgement are retried when the remote task ID becomes known.
 
 ### Added
+- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - **Waiting requests.** `input-required` and `auth-required` surface the original request. `task_reply` sends an explicit answer to the same input-required task; authentication takes place directly with the agent.
 - **Task retention.** Terminal tasks expire after `taskRetentionMs`, and the bridge tracks at most `maxTasks` tasks. The CLI accepts `--task-retention-ms` and `--max-tasks`.
 ### Security
@@ -46,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.1] — 2026-05-13
 
 ### Added
+- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - **Session continuity.** Every tool now accepts an optional `sessionId` parameter. The bridge maps it to the A2A `contextId` and previous `taskId`, enabling multi-turn conversations with remote agents. The `sessionId` is returned in every response so clients can pass it back on follow-up calls.
 - **Running-task guard.** If a task is already running on the same session, new invocations are rejected with a `SESSION_TASK_RUNNING` error — preventing race conditions on the agent side.
 - **`--sync-budget-ms` CLI flag.** The sync budget was previously only configurable via env var or config file; it's now a first-class CLI option.
@@ -66,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.0] — 2026-05-09
 
 ### Added
+- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - **`artifact` response mode — new default.** Multimodal unwrapping: every A2A part becomes a native MCP content block. `text` parts → text blocks; `file` parts with inline image/audio bytes → `image` / `audio` blocks; `file` parts with URIs → `resource_link` blocks; `data` parts → stringified-JSON text blocks. Non-image/non-audio inline files degrade to `[file: <name>]` placeholders (no base64 blobs inlined). Parts from multiple artifacts are flattened in order. See the [operator guide](docs/operator-guide.md#response-modes) for a side-by-side multimodal example.
 - Task management tools renamed `task.status` → `task_status`, `task.result` → `task_result`, `task.cancel` → `task_cancel` so names satisfy strict MCP clients (VS Code enforces `^[a-z0-9_-]+$`).
 - Zero-skill agent handling: new `fallbackTool` config (`none` | `message`, default `message`) synthesizes a `{agent}__message` tool whose description carries the agent's identity, so clients can still talk to agents that advertise no skills.
@@ -92,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] — 2026-04-23
 
 ### Added
+- MCP clients with form elicitation can answer waiting tasks over stdio or opt-in stateful HTTP. Tool results still expose waiting requests for manual replies.
 - Initial public release.
 - Canonical model + Zod-validated `BridgeConfig` schema with three-tier precedence loader (CLI > env > file).
 - A2A layer: `AgentResolver`, `SkillNormalizer` (JSON Schema draft-07 subset → Zod), `DefaultA2ADispatcher` backed by `@a2a-js/sdk`.
