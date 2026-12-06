@@ -268,11 +268,11 @@ The bridge supports multi-turn conversations with A2A agents via a `sessionId` p
 
 **How it works:**
 
-1. On the first call, omit `sessionId`. The bridge generates one and returns it in the response.
-2. On follow-up calls, pass the `sessionId` from the previous response. The bridge maps it to the A2A `contextId` and forwards the previous `taskId` so the remote agent sees a continuous conversation thread.
-3. If a task is still running on the same session, the bridge rejects the new call with `SESSION_TASK_RUNNING` and tells the caller to wait or cancel first.
+1. On the first call, omit `sessionId`. The bridge proposes an A2A context identifier and uses the remote agent’s returned `contextId` when available.
+2. On follow-up calls, pass `sessionId` from the latest response. Every response mode carries it in `structuredContent` and in a JSON text block.
+3. A running or waiting task on the same agent and session blocks a new skill invocation with `SESSION_TASK_RUNNING`. Use `task_status`, `task_cancel`, or `task_reply` on the existing task.
 
-The `sessionId` is a bridge-level concept — it's stripped from the args before dispatch and never forwarded as agent input. Agents see the standard A2A `contextId` / `taskId` fields.
+Regular follow-ups continue the A2A context. `task_reply` also targets the original remote task ID.
 
 ## Sync budget & task polling
 
@@ -289,6 +289,12 @@ The sync budget (`--sync-budget-ms`, default 30 000 ms) controls how long the br
 - **Short budget (5–10 s):** Best for interactive UIs where perceived latency matters. The LLM gets a task handle quickly and can inform the user that work is in progress.
 - **Long budget (30–60 s):** Best for batch/autonomous workflows where you'd rather get the answer inline than manage polling.
 - **Zero (disabled):** The bridge waits indefinitely for the agent. Use only when you trust the agent to respond in bounded time.
+
+## Waiting and retention
+
+An `input-required` task waits for a caller decision. Use `task_reply` with a text `message` or the returned `interactionId` and a chosen `optionId`. The bridge never picks an option on the caller's behalf. Resolve `auth-required` through the agent's sign-in flow.
+
+The bridge retains terminal tasks for one hour by default and tracks up to 1,000 tasks. Set `taskRetentionMs` or `maxTasks` to tune retention. When capacity is reached, the bridge evicts the oldest terminal tasks first. Running and waiting tasks remain tracked.
 
 ## Status forwarding
 
