@@ -2,12 +2,17 @@
 
 **Turn each skill on an A2A agent into a tool your MCP client can call.**
 
-A research agent that advertises `search` and `summarize` can appear in your client as `research__search` and `research__summarize`. Skillmap reads the Agent Card, registers a tool per skill, and sends calls back to the agent. Long-running work can report progress, pause for input, or be cancelled.
+Skillmap reads the Agent Card, registers a tool per skill, and sends calls back to the agent. Long-running work can report progress, pause for input, or be cancelled.
 
 [![CI](https://github.com/shashikanth-gs/a2a-mcp-skillmap/actions/workflows/ci.yml/badge.svg)](https://github.com/shashikanth-gs/a2a-mcp-skillmap/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/a2a-mcp-skillmap.svg)](https://www.npmjs.com/package/a2a-mcp-skillmap)
 
 [Quickstart](#quickstart) · [Local demo](#try-it-with-the-sample-agent) · [Docs](docs/README.md) · [Upgrade to 1.0](docs/migration-1.0.md)
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/skillmap-flow-compact.svg">
+  <img src="docs/assets/skillmap-flow.svg" width="100%" alt="Skillmap maps the A2A skills search and summarize to the MCP tools research__search and research__summarize. Calls go back to the agent and return a result or task ID.">
+</picture>
 
 ## Quickstart
 
@@ -41,16 +46,7 @@ Use `http://127.0.0.1:4003` in the client config above. Then call **`sample-agen
 
 ## How it works
 
-```mermaid
-flowchart TB
-    A["Sample agent card"]
-    B["Skillmap"]
-    C["MCP client"]
-    A -->|"Advertises current_time"| B
-    B -->|"Registers one MCP tool"| C
-```
-
-The client can now call `sample-agent__current_time`. The call goes back through Skillmap to the agent that advertised the skill. Quick replies come back in the same call. If work outlasts the sync budget, use the returned `taskId` to check status, collect the result, or cancel. If the agent asks for input, answer on that same task using `task_reply` or MCP form elicitation. See the [task and approval flow](docs/task-workflow.md).
+If the agent's alias is `research`, its `search` skill appears as `research__search`. Calling that tool sends an A2A request back to the agent. Quick replies come back in the same call. If work outlasts the sync budget, use the returned `taskId` to check status, collect the result, or cancel. If the agent asks for input, answer on that same task using `task_reply` or MCP form elicitation. See the [task and approval flow](docs/task-workflow.md).
 
 ## Documentation
 
