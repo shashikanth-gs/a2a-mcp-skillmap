@@ -131,6 +131,9 @@ export function createHttpAdapter(engine: BridgeEngine, options: HttpAdapterOpti
       elicitation: Boolean(id),
       watchChanges: Boolean(id),
     });
+    // A stateless request has no stream to carry `tools/list_changed`, so the
+    // capability is advertised only for stateful sessions.
+    if (!id) sessionServer.server.registerCapabilities({ tools: { listChanged: false } });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: id ? () => id : undefined,
       ...(id

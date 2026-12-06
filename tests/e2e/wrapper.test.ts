@@ -28,6 +28,27 @@ describe('built CLI against the real wrapper', () => {
   });
 
   test.each([
+    ['stdio', startStdioBridge, {}, true],
+    ['stateful HTTP', startHttpBridge, { http: { stateful: true } }, true],
+    ['stateless HTTP', startHttpBridge, {}, false],
+  ] as const)(
+    'advertises tools.listChanged over %s only where it can be delivered',
+    async (_name, startBridge, config, listChanged) => {
+      const wrapper = await startWrapper();
+      try {
+        const bridge = await startBridge(wrapper.url, { config });
+        try {
+          expect(bridge.client.getServerCapabilities()?.tools?.listChanged).toBe(listChanged);
+        } finally {
+          await bridge.stop();
+        }
+      } finally {
+        await wrapper.stop();
+      }
+    },
+  );
+
+  test.each([
     ['stdio', startStdioBridge],
     ['HTTP', startHttpBridge],
   ] as const)('discovers and calls a wrapper skill over %s', async (_name, startBridge) => {

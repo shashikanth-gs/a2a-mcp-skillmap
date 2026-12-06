@@ -7,6 +7,7 @@
  * @module auth/inbound
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { InboundAuthProvider, IncomingRequest } from '../../types/index.js';
 
 const REDACTED = '[REDACTED]';
@@ -147,12 +148,11 @@ export function createInboundAuth(config: InboundAuthConfig): InboundAuthProvide
 // Utilities
 // ---------------------------------------------------------------------------
 
-/** Constant-time string comparison to avoid timing oracles. */
+/**
+ * Constant-time comparison. Both values are hashed first, so neither the
+ * content nor the length of the expected token influences the timing.
+ */
 function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return result === 0;
+  const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+  return timingSafeEqual(digest(a), digest(b));
 }
