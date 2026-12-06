@@ -24,8 +24,10 @@ import type { BridgeConfig } from './schema.js';
 export interface RawConfig {
   agents?: Array<{
     url: string;
+    name?: string;
     auth?: { mode?: string; token?: string; headerName?: string };
   }>;
+  requireAllAgents?: boolean;
   transport?: string;
   http?: {
     port?: number;
@@ -229,6 +231,7 @@ function mergeRaw(
 
   // Top-level scalars
   if (high.agents !== undefined) result.agents = high.agents;
+  if (high.requireAllAgents !== undefined) result.requireAllAgents = high.requireAllAgents;
   if (high.transport !== undefined) result.transport = high.transport;
   if (high.responseMode !== undefined) result.responseMode = high.responseMode;
   if (high.fallbackTool !== undefined) result.fallbackTool = high.fallbackTool;

@@ -61,6 +61,34 @@ describe('AgentRegistry — retry + error handling', () => {
     );
   });
 
+  it.each([false, true])('handles a partially unavailable configuration (strict=%s)', async (requireAll) => {
+    const availableUrl = 'https://a.com';
+    const unavailableUrl = 'https://b.com';
+    const resolver = new AgentResolver({
+      fetcher: async (url) => {
+        if (url === unavailableUrl) throw new Error('HTTP 503');
+        return stubCard;
+      },
+    });
+    const registry = new AgentRegistry({
+      resolver,
+      requireAll,
+      retry: { maxAttempts: 1, initialDelayMs: 0 },
+    });
+    registry.registerAgent({ url: unavailableUrl, auth: { mode: 'none' } });
+    registry.registerAgent({ url: availableUrl, name: 'alias', auth: { mode: 'none' } });
+
+    const resolved = registry.resolveAll();
+    if (requireAll) {
+      await expect(resolved).rejects.toThrow('HTTP 503');
+      expect(registry.getAllAgents()).toEqual([]);
+    } else {
+      await expect(resolved).resolves.toEqual([
+        expect.objectContaining({ url: availableUrl, toolPrefix: 'alias' }),
+      ]);
+    }
+  });
+
   it('refreshAgent replaces cached entry atomically', async () => {
     let callCount = 0;
     const resolver = new AgentResolver({
