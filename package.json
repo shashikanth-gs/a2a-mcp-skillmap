@@ -40,7 +40,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
-    "clean": "rm -rf dist",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepublishOnly": "npm run clean && npm run build",
     "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts"
   },
