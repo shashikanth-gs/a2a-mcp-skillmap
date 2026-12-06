@@ -18,6 +18,7 @@ import type {
 } from '../types/index.js';
 import type { BridgeConfig } from '../config/schema.js';
 import { AgentRegistry } from './registry.js';
+import { createLogger } from './logger.js';
 import { ToolGenerator } from './tool-generator.js';
 import { TaskManager, type A2ACanceller } from './task-manager.js';
 import { BridgeEngine } from './engine.js';
@@ -84,6 +85,8 @@ export function createBridge(
       ? { resolver: options.agentResolver }
       : {}),
     store: registryStore,
+    requireAll: config.requireAllAgents,
+    logger: createLogger({ level: config.logging.level, destination: process.stderr }),
     retry: {
       maxAttempts: config.retry.maxAttempts,
       initialDelayMs: config.retry.initialDelayMs,

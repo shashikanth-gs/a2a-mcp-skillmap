@@ -58,6 +58,7 @@ export function buildProgram(): Command {
       ).choices(['none', 'message']),
     )
     .option('--config <path>', 'Path to JSON configuration file')
+    .option('--require-all', 'Exit if any configured agent is unavailable')
     .option(
       '--sync-budget-ms <ms>',
       'Max milliseconds to wait for an A2A response before switching to async task polling (0 = no limit)',
@@ -76,6 +77,7 @@ export function buildProgram(): Command {
 
 interface ParsedFlags {
   a2aUrl?: string[];
+  requireAll?: boolean;
   transport?: string;
   port?: number;
   responseMode?: string;
@@ -90,6 +92,7 @@ function flagsToRawConfig(flags: ParsedFlags): Partial<RawConfig> {
   if (flags.a2aUrl && flags.a2aUrl.length > 0) {
     out.agents = flags.a2aUrl.map((url) => ({ url }));
   }
+  if (flags.requireAll !== undefined) out.requireAllAgents = flags.requireAll;
   if (flags.transport !== undefined) out.transport = flags.transport;
   if (flags.port !== undefined) out.http = { port: flags.port };
   if (flags.responseMode !== undefined) out.responseMode = flags.responseMode;

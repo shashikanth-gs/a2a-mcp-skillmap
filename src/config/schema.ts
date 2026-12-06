@@ -25,6 +25,7 @@ export const BridgeConfigSchema = z.object({
     .array(
       z.object({
         url: z.string().url(),
+        name: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/).optional(),
         auth: z
           .object({
             mode: z.enum(['none', 'bearer', 'api_key']),
@@ -34,7 +35,23 @@ export const BridgeConfigSchema = z.object({
           .default({ mode: 'none' }),
       }),
     )
-    .min(1),
+    .min(1)
+    .superRefine((agents, ctx) => {
+      const names = new Set<string>();
+      agents.forEach(({ name }, index) => {
+        if (name === undefined) return;
+        if (names.has(name)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, 'name'],
+            message: 'Agent name must be unique',
+          });
+        }
+        names.add(name);
+      });
+    }),
+
+  requireAllAgents: z.boolean().optional(),
 
   transport: z.enum(['stdio', 'http']).default('stdio'),
 

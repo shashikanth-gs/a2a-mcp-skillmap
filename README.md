@@ -46,7 +46,7 @@ That's it. No schemas to hand-map, no wrappers to write, no protocol translation
 - **Four response modes** — `artifact` (default, multimodal), `structured` (full canonical + metadata), `compact` (≤ 280-char summary), `raw` (byte-equivalent A2A payload). Switch per-deployment. Side-by-side JSON examples in the [operator guide](docs/operator-guide.md#response-modes).
 - **Structured JSON logs** (pino) with automatic correlation IDs tying every log line, every telemetry event, and every OpenTelemetry span to a single tool invocation.
 - **OpenTelemetry**, optional: `setOtelTracer(tracer)` and you get spans around every invocation and agent resolution. Zero runtime cost when unused.
-- **Graceful degradation.** One broken agent card never takes down the others. One unsupported skill schema never kills its siblings. Agent refreshes are atomic — the old card keeps serving until the new one validates.
+- **Graceful startup.** The bridge logs card resolution failures to stderr and serves tools for the agents it can reach. It exits if all agents fail. Set `requireAllAgents: true` in the config or pass `--require-all` to exit if any agent fails.
 
 ---
 
@@ -74,6 +74,7 @@ When you have more than one agent, need per-agent credentials, or want to serve 
     { "url": "https://research-agent.example.com" },
     {
       "url": "https://compliance-agent.example.com",
+      "name": "compliance",
       "auth": { "mode": "bearer", "token": "..." }
     }
   ],
@@ -91,6 +92,8 @@ Then start the bridge against that file:
 ```bash
 npx a2a-mcp-skillmap --config ./bridge.json
 ```
+
+Set an optional `name` on an agent to use it as the prefix in `{name}__{skillId}`. Names must be unique, with 1–32 ASCII letters, digits, underscores, or hyphens. Entries without `name` use the card name. The bridge sanitizes and limits tool names to 64 characters, adding a hash when truncating or resolving a collision. The task tools are global.
 
 The bridge loads both agents (each with its own outbound credential), exposes a single HTTP endpoint at `http://localhost:3000/mcp`, and requires MCP clients to authenticate with the `my-mcp-secret` bearer token on the way in.
 

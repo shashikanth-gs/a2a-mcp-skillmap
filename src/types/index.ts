@@ -24,6 +24,7 @@ export interface ResolvedAgent {
   version: string;
   description?: string;
   skills: ResolvedSkill[];
+  toolPrefix?: string;
   rawCard: unknown; // AgentCard from @a2a-js/sdk — use unknown to avoid tight coupling
 }
 
@@ -175,6 +176,7 @@ export interface ResponseProjector {
 /** Per-agent configuration entry. */
 export interface AgentConfig {
   url: string;
+  name?: string;
   auth: {
     mode: 'none' | 'bearer' | 'api_key';
     token?: string;
