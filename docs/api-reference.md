@@ -18,7 +18,7 @@ Constructs and wires a fully-configured bridge.
 | `options.taskStore` | `TaskStore?` | Defaults to `MemoryTaskStore`. |
 | `options.agentResolver` | `AgentResolver?` | Override the card fetcher (useful for tests). |
 | `options.authProviders` | `Map<string, AgentAuthProvider>?` | Explicit per-agent auth; auto-built from config if omitted. |
-| `options.canceller` | `A2ACanceller?` | Forwards `task.cancel` to the remote agent. |
+| `options.canceller` | `A2ACanceller?` | Overrides the dispatcher’s remote cancellation for `task_cancel`. |
 
 Returns a `BridgeInstance`:
 
@@ -62,17 +62,27 @@ Returns a deep copy of the config with credential values replaced by `[REDACTED]
 
 ```ts
 class BridgeEngine {
-  initialize(): Promise<void>;       // resolve agents, generate tools
+  initialize(): Promise<void>; // resolve agents, generate tools
   shutdown(): Promise<void>;
   listTools(): ToolDeclaration[];
-  callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    options?: { signal?: AbortSignal; onProgress?: (message: string) => void },
+  ): Promise<CallToolResult>;
 }
 ```
 
-Built-in task tools registered automatically:
-- `task.status` — poll running task state
-- `task.result` — fetch the completed result or "still running" indicator
-- `task.cancel` — cancel a running task
+The bridge registers four shared task tools. Each takes the bridge-issued `taskId`.
+
+- `task_status` returns the latest remote state.
+- `task_result` returns the artifacts, waiting request, pending status, or terminal error.
+- `task_cancel` asks the remote agent to cancel a running or waiting task and returns the observed state.
+- `task_reply` answers an `input-required` request. Supply either `message` for text or `interactionId` and `optionId` for a typed choice.
+
+A waiting result carries `taskState`, `taskId`, `sessionId`, and `waiting` in `structuredContent` and in a JSON text block. When the agent supplies structured interaction data, `waiting` includes the interaction identity, kind, options, subject, and risk. It also preserves the original status message parts. Resolve `auth-required` directly with the agent.
+
+Evicted task IDs return `TASK_EXPIRED` while their recent expiration records are retained. If all task slots are occupied by running or waiting tasks, additional asynchronous tasks return `TASK_CAPACITY_EXCEEDED`.
 
 ## A2A layer
 
