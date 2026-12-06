@@ -48,7 +48,7 @@ Every PR requires:
 - Releases are cut from `main` when CI is green.
 - Semantic-Versioning is enforced by the commit log: `feat` → minor, `fix` → patch, any `!` / `BREAKING CHANGE:` → major.
 - `CHANGELOG.md` is generated from the commit log; hand-edit only for wording.
-- `npm publish` is automated via CI on release tags; local publishing is not supported.
+- Changesets prepares the version PR. After CI passes on `main`, the protected release job publishes to npm via OIDC. See the [release setup in CONTRIBUTING.md](../CONTRIBUTING.md#releases).
 
 ## Architecture pointers
 
