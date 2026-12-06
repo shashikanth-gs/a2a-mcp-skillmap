@@ -90,14 +90,13 @@ export const BridgeConfigSchema = z.object({
     })
     .optional(),
 
-  responseMode: z
-    .enum(['structured', 'compact', 'artifact', 'raw'])
-    .default('artifact'),
+  responseMode: z.enum(['structured', 'compact', 'artifact', 'raw']).default('artifact'),
 
   fallbackTool: z.enum(['none', 'message']).default('message'),
 
   syncBudgetMs: z.number().int().min(0).default(30_000),
 
+  maxTasks: z.number().int().positive().optional(),
   taskRetentionMs: z.number().int().min(0).default(3_600_000), // 1 hour
 
   retry: z
@@ -109,9 +108,7 @@ export const BridgeConfigSchema = z.object({
 
   logging: z
     .object({
-      level: z
-        .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])
-        .default('info'),
+      level: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
     })
     .default({}),
 

@@ -9,11 +9,7 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { z } from 'zod';
 import { DefaultResponseProjector } from '../../src/core/response-projector.js';
-import type {
-  CanonicalResult,
-  ProjectionContext,
-  ResponseMode,
-} from '../../src/types/index.js';
+import type { CanonicalResult, ProjectionContext, ResponseMode } from '../../src/types/index.js';
 
 // ---------------------------------------------------------------------------
 // MCP CallToolResult schema — approximate but sufficient for Property 9
@@ -62,24 +58,16 @@ const jsonPrimitiveArb = fc.oneof(
 
 const artifactArb = fc.record({
   type: fc.constantFrom('application/json', 'text/plain'),
-  data: fc.oneof(
-    jsonPrimitiveArb,
-    fc.dictionary(fc.string({ maxLength: 8 }), jsonPrimitiveArb),
-  ),
+  data: fc.oneof(jsonPrimitiveArb, fc.dictionary(fc.string({ maxLength: 8 }), jsonPrimitiveArb)),
   name: fc.option(fc.string({ maxLength: 20 }), { nil: undefined }),
 });
 
 const canonicalResultArb: fc.Arbitrary<CanonicalResult> = fc.record({
-  status: fc.constantFrom('success', 'error') as fc.Arbitrary<
-    'success' | 'error'
-  >,
+  status: fc.constantFrom('success', 'error') as fc.Arbitrary<'success' | 'error'>,
   taskId: fc.option(fc.uuid(), { nil: undefined }),
-  taskState: fc.option(
-    fc.constantFrom('running', 'completed', 'failed', 'cancelled'),
-    { nil: undefined },
-  ) as fc.Arbitrary<
-    'running' | 'completed' | 'failed' | 'cancelled' | undefined
-  >,
+  taskState: fc.option(fc.constantFrom('running', 'completed', 'failed', 'cancelled'), {
+    nil: undefined,
+  }) as fc.Arbitrary<'running' | 'completed' | 'failed' | 'cancelled' | undefined>,
   artifacts: fc.array(artifactArb, { maxLength: 3 }),
   metadata: fc.record({
     agentUrl: fc.constantFrom('https://a.com', 'https://b.io'),
@@ -141,9 +129,7 @@ describe('Property 8: Response Projector Mode Invariants', () => {
         const first = out.content[0]!;
         expect(first.type).toBe('text');
         const payload: unknown =
-          r.artifacts.length === 1
-            ? r.artifacts[0]!.data
-            : r.artifacts.map((a) => a.data);
+          r.artifacts.length === 1 ? r.artifacts[0]!.data : r.artifacts.map((a) => a.data);
         expect((first as { text: string }).text).toBe(JSON.stringify(payload));
         // structuredContent.raw carries the same payload for programmatic access.
         expect((out.structuredContent as { raw: unknown }).raw).toEqual(payload);
@@ -152,21 +138,20 @@ describe('Property 8: Response Projector Mode Invariants', () => {
     );
   });
 
-  it('artifact mode always produces at least one typed block and never leaks structuredContent', () => {
+  it('artifact mode emits typed blocks and includes available task correlation', () => {
     fc.assert(
       fc.property(canonicalResultArb, (r) => {
         const out = projector.project(r, makeContext('artifact'));
         expect(out.content.length).toBeGreaterThanOrEqual(1);
         for (const block of out.content) {
-          expect([
-            'text',
-            'image',
-            'audio',
-            'resource',
-            'resource_link',
-          ]).toContain(block.type);
+          expect(['text', 'image', 'audio', 'resource', 'resource_link']).toContain(block.type);
         }
-        expect(out.structuredContent).toBeUndefined();
+        if (r.taskId === undefined) {
+          expect(out.structuredContent).toBeUndefined();
+        } else {
+          expect(out.structuredContent).toMatchObject({ taskId: r.taskId });
+          expect(out.structuredContent).not.toHaveProperty('artifacts');
+        }
       }),
       { numRuns: 100 },
     );
@@ -187,9 +172,7 @@ describe('Property 9: Response Projector Schema Validity', () => {
         const parsed = callToolResultSchema.safeParse(out);
         if (!parsed.success) {
           /* c8 ignore next */
-          throw new Error(
-            `Schema invalid for mode=${mode}: ${parsed.error.message}`,
-          );
+          throw new Error(`Schema invalid for mode=${mode}: ${parsed.error.message}`);
         }
         expect(parsed.success).toBe(true);
       }),

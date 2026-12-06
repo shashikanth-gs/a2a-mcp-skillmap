@@ -14,12 +14,10 @@ import { Command, Option } from 'commander';
 import { loadConfig, ConfigLoadError } from '../config/loader.js';
 import type { RawConfig } from '../config/loader.js';
 import { createBridge } from '../core/create-bridge.js';
+import { createLogger } from '../core/logger.js';
 import { DefaultA2ADispatcher } from '../a2a/dispatcher.js';
 import { createStdioAdapter } from '../mcp/stdio-server.js';
-import {
-  createHttpAdapter,
-  HttpPortUnavailableError,
-} from '../mcp/http-server.js';
+import { createHttpAdapter, HttpPortUnavailableError } from '../mcp/http-server.js';
 import { createInboundAuth } from '../auth/inbound/index.js';
 import type { CreateBridgeOptions } from '../core/create-bridge.js';
 
@@ -37,10 +35,7 @@ export function buildProgram(): Command {
       [] as string[],
     )
     .addOption(
-      new Option('--transport <mode>', 'MCP transport to expose').choices([
-        'stdio',
-        'http',
-      ]),
+      new Option('--transport <mode>', 'MCP transport to expose').choices(['stdio', 'http']),
     )
     .option('--port <n>', 'HTTP port (when --transport=http)', (v) => Number(v))
     .addOption(
@@ -52,10 +47,10 @@ export function buildProgram(): Command {
       ]),
     )
     .addOption(
-      new Option(
-        '--fallback-tool <mode>',
-        'Fallback tool when an agent has zero skills',
-      ).choices(['none', 'message']),
+      new Option('--fallback-tool <mode>', 'Fallback tool when an agent has zero skills').choices([
+        'none',
+        'message',
+      ]),
     )
     .option('--config <path>', 'Path to JSON configuration file')
     .option('--require-all', 'Exit if any configured agent is unavailable')
@@ -64,10 +59,9 @@ export function buildProgram(): Command {
       'Max milliseconds to wait for an A2A response before switching to async task polling (0 = no limit)',
       (v) => Number(v),
     )
-    .option(
-      '--log-level <level>',
-      'Logging level (trace|debug|info|warn|error|fatal)',
-    );
+    .option('--task-retention-ms <ms>', 'Retention for terminal tasks in milliseconds', Number)
+    .option('--max-tasks <n>', 'Maximum number of tracked tasks', Number)
+    .option('--log-level <level>', 'Logging level (trace|debug|info|warn|error|fatal)');
   return program;
 }
 
@@ -83,6 +77,8 @@ interface ParsedFlags {
   responseMode?: string;
   fallbackTool?: string;
   syncBudgetMs?: number;
+  taskRetentionMs?: number;
+  maxTasks?: number;
   config?: string;
   logLevel?: string;
 }
@@ -98,6 +94,8 @@ function flagsToRawConfig(flags: ParsedFlags): Partial<RawConfig> {
   if (flags.responseMode !== undefined) out.responseMode = flags.responseMode;
   if (flags.fallbackTool !== undefined) out.fallbackTool = flags.fallbackTool;
   if (flags.syncBudgetMs !== undefined) out.syncBudgetMs = flags.syncBudgetMs;
+  if (flags.taskRetentionMs !== undefined) out.taskRetentionMs = flags.taskRetentionMs;
+  if (flags.maxTasks !== undefined) out.maxTasks = flags.maxTasks;
   if (flags.logLevel !== undefined) out.logging = { level: flags.logLevel };
   return out;
 }
@@ -145,6 +143,7 @@ export async function runCli(
     overrides.bridgeOptions?.dispatcher ??
     new DefaultA2ADispatcher({
       agents: config.agents,
+      logger: createLogger({ level: config.logging.level, destination: process.stderr }),
       propagation: {
         forwardTraceContext: config.propagation.forwardTraceContext,
         ...(config.propagation.parentAgentId !== undefined
@@ -183,9 +182,7 @@ export async function runCli(
       await http.start();
     } catch (err) {
       if (err instanceof HttpPortUnavailableError) {
-        process.stderr.write(
-          `HTTP port ${err.port} is unavailable (${(err as Error).message})\n`,
-        );
+        process.stderr.write(`HTTP port ${err.port} is unavailable (${(err as Error).message})\n`);
         process.exit(3);
       }
       throw err;
@@ -245,9 +242,7 @@ function isMainModule(): boolean {
 
 if (isMainModule()) {
   runCli().catch((err) => {
-    process.stderr.write(
-      `Fatal: ${err instanceof Error ? err.message : String(err)}\n`,
-    );
+    process.stderr.write(`Fatal: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exit(1);
   });
 }

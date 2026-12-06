@@ -13,6 +13,7 @@ import { extractTraceContext, runWithInboundTrace } from '../core/trace-context.
 /** The parts of the MCP request handler context this module reads. */
 interface ToolExtra {
   _meta?: unknown;
+  signal?: AbortSignal;
   requestInfo?: { headers?: Record<string, string | string[] | undefined> };
 }
 
@@ -21,10 +22,7 @@ interface ToolExtra {
  * `registerTool` expects a Zod object shape; when a tool's input schema is
  * not a ZodObject (e.g., a primitive), we wrap the value under an `args` key.
  */
-export function registerBridgeTools(
-  server: McpServer,
-  engine: BridgeEngine,
-): void {
+export function registerBridgeTools(server: McpServer, engine: BridgeEngine): void {
   for (const decl of engine.listTools()) {
     const shape =
       decl.inputSchema instanceof ZodObject
@@ -39,16 +37,16 @@ export function registerBridgeTools(
       },
       async (args: unknown, extra?: ToolExtra) => {
         const record =
-          typeof args === 'object' && args !== null
-            ? (args as Record<string, unknown>)
-            : {};
+          typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
         // The caller's trace context: MCP `_meta.traceparent` (Copilot, any
         // transport) or the HTTP `traceparent` header (Claude Code, HTTP only).
         const trace = extractTraceContext({
           meta: extra?._meta as Record<string, unknown> | undefined,
           headers: extra?.requestInfo?.headers,
         });
-        return runWithInboundTrace(trace, () => engine.callTool(decl.name, record));
+        return runWithInboundTrace(trace, () =>
+          engine.callTool(decl.name, record, { signal: extra?.signal }),
+        );
       },
     );
   }

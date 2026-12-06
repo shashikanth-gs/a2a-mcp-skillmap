@@ -7,6 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type {
@@ -14,7 +15,6 @@ import type {
   AgentConfig,
   BridgeError,
   BridgeTask,
-  CanonicalResult,
   ProjectionContext,
   ResolvedSkill,
   ResponseMode,
@@ -22,20 +22,22 @@ import type {
   ToolDeclaration,
   ToolSource,
 } from '../types/index.js';
+import { isTerminalTaskState } from '../types/index.js';
+import { createLogger, type Logger } from './logger.js';
 import { AgentRegistry } from './registry.js';
 import { ToolGenerator } from './tool-generator.js';
 import {
   InvocationRuntime,
   type A2ADispatcher,
   type SkillLookup,
+  type TaskReply,
+  PENDING_TASK_ID,
+  taskResult,
 } from './invocation-runtime.js';
 import { TaskManager } from './task-manager.js';
 import { DefaultResponseProjector } from './response-projector.js';
 import { buildInputSchema } from '../a2a/skill-normalizer.js';
-import {
-  applyFallbackSkill,
-  type FallbackMode,
-} from './fallback-skill.js';
+import { applyFallbackSkill, type FallbackMode } from './fallback-skill.js';
 
 // ---------------------------------------------------------------------------
 // Built-in task-management tools
@@ -47,7 +49,8 @@ import {
 const TASK_STATUS_TOOL = 'task_status';
 const TASK_RESULT_TOOL = 'task_result';
 const TASK_CANCEL_TOOL = 'task_cancel';
-const TASK_TOOLS = new Set([TASK_STATUS_TOOL, TASK_RESULT_TOOL, TASK_CANCEL_TOOL]);
+const TASK_REPLY_TOOL = 'task_reply';
+const TASK_TOOLS = new Set([TASK_STATUS_TOOL, TASK_RESULT_TOOL, TASK_CANCEL_TOOL, TASK_REPLY_TOOL]);
 
 // ---------------------------------------------------------------------------
 // Options
@@ -64,6 +67,7 @@ export interface BridgeEngineOptions {
   agentConfigs: AgentConfig[];
   authProviders?: Map<string, AgentAuthProvider>;
   fallbackTool?: FallbackMode;
+  logger?: Logger;
 }
 
 // ---------------------------------------------------------------------------
@@ -81,10 +85,11 @@ export class BridgeEngine {
   private readonly agentConfigs: AgentConfig[];
   private readonly authProviders: Map<string, AgentAuthProvider>;
   private readonly fallbackTool: FallbackMode;
+  private readonly logger: Logger;
 
   private tools: ToolDeclaration[] = [];
   private skillByTool = new Map<string, ResolvedSkill>();
-  private runtime: InvocationRuntime;
+  private readonly runtime: InvocationRuntime;
   private initialized = false;
 
   constructor(options: BridgeEngineOptions) {
@@ -98,11 +103,13 @@ export class BridgeEngine {
     this.agentConfigs = options.agentConfigs;
     this.authProviders = options.authProviders ?? new Map();
     this.fallbackTool = options.fallbackTool ?? 'message';
+    this.logger = options.logger ?? createLogger();
 
     this.runtime = new InvocationRuntime({
       dispatcher: this.dispatcher,
       lookup: this.buildLookup(),
       taskManager: this.taskManager,
+      logger: this.logger,
     });
   }
 
@@ -122,13 +129,6 @@ export class BridgeEngine {
       if (skill) this.skillByTool.set(decl.name, skill);
     }
 
-    // Rebuild runtime with the now-populated lookup.
-    this.runtime = new InvocationRuntime({
-      dispatcher: this.dispatcher,
-      lookup: this.buildLookup(),
-      taskManager: this.taskManager,
-    });
-
     this.initialized = true;
   }
 
@@ -138,7 +138,7 @@ export class BridgeEngine {
   }
 
   /**
-   * Return all MCP tool declarations: skill-derived tools + the three
+   * Return all MCP tool declarations: skill-derived tools and the
    * built-in task-management tools.
    */
   listTools(): ToolDeclaration[] {
@@ -149,6 +149,7 @@ export class BridgeEngine {
   async callTool(
     name: string,
     args: Record<string, unknown>,
+    options: { signal?: AbortSignal; onProgress?: (message: string) => void } = {},
   ): Promise<CallToolResult> {
     const correlationId = randomUUID();
     const projectionContext: ProjectionContext = {
@@ -158,7 +159,7 @@ export class BridgeEngine {
     };
 
     if (TASK_TOOLS.has(name)) {
-      return this.callTaskTool(name, args, projectionContext);
+      return this.callTaskTool(name, args, projectionContext, options.signal);
     }
 
     const source = this.toolGenerator.resolveToolSource(name);
@@ -180,6 +181,8 @@ export class BridgeEngine {
       responseMode: this.responseMode,
       syncBudgetMs: this.syncBudgetMs,
       sessionId,
+      signal: options.signal,
+      onProgress: options.onProgress,
     });
 
     if (outcome.kind === 'error') {
@@ -195,10 +198,14 @@ export class BridgeEngine {
   private buildTaskTools(): ToolDeclaration[] {
     const schema = z.object({ taskId: z.string() });
 
-    const mk = (n: string, d: string): ToolDeclaration => ({
+    const mk = (
+      n: string,
+      d: string,
+      inputSchema: ToolDeclaration['inputSchema'] = schema,
+    ): ToolDeclaration => ({
       name: n,
       description: d,
-      inputSchema: schema,
+      inputSchema,
       metadata: { agentUrl: 'bridge://internal', agentId: 'bridge', skillId: n },
     });
     return [
@@ -210,9 +217,15 @@ export class BridgeEngine {
         TASK_RESULT_TOOL,
         'Retrieve the result of a long-running task. Waits briefly for the task to complete before responding. If the task is still running, returns progress information — call again later to get the final answer.',
       ),
+      mk(TASK_CANCEL_TOOL, 'Cancel a running or waiting agent task by its bridge taskId.'),
       mk(
-        TASK_CANCEL_TOOL,
-        'Cancel a running long-running task by its bridge taskId.',
+        TASK_REPLY_TOOL,
+        'Reply to an input-required task. Provide message for a text answer, or interactionId and optionId for an explicit option. Authentication takes place outside the bridge.',
+        schema.extend({
+          message: z.string().min(1).optional(),
+          interactionId: z.string().min(1).optional(),
+          optionId: z.string().min(1).optional(),
+        }),
       ),
     ];
   }
@@ -221,322 +234,150 @@ export class BridgeEngine {
     name: string,
     args: Record<string, unknown>,
     ctx: ProjectionContext,
+    signal?: AbortSignal,
   ): Promise<CallToolResult> {
-    const taskId = typeof args['taskId'] === 'string' ? args['taskId'] : '';
-    if (!taskId) {
-      return this.errorResult(
-        {
-          code: 'VALIDATION_FAILED',
-          message: 'taskId is required',
-          correlationId: ctx.correlationId,
-          details: {
-            fields: [{ path: 'taskId', message: 'must be a non-empty string' }],
-          },
-        },
+    const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+    const error = (code: string, message: string) =>
+      this.errorResult(
+        { code, message, correlationId: ctx.correlationId, details: { taskId } },
         ctx,
       );
-    }
+    if (!taskId) return error('VALIDATION_FAILED', 'taskId is required');
 
     const task = this.taskManager.getTask(taskId);
     if (!task) {
-      return this.errorResult(
-        {
-          code: 'TASK_NOT_FOUND',
-          message: `Unknown taskId: ${taskId}`,
-          correlationId: ctx.correlationId,
-          details: { taskId },
-        },
-        ctx,
-      );
+      return this.taskManager.wasEvicted(taskId)
+        ? error('TASK_EXPIRED', 'Task ' + taskId + ' expired')
+        : error('TASK_NOT_FOUND', 'Unknown taskId: ' + taskId);
     }
 
-    if (name === TASK_STATUS_TOOL) {
-      // Wait for terminal state if still running, respecting the sync budget.
-      if (task.state === 'running') {
-        const settled = await this.waitForTaskSettlement(task, ctx.correlationId);
-        if (settled) {
-          const result: CanonicalResult = {
-            status: 'success',
-            taskId: settled.taskId,
-            taskState: settled.state,
-            sessionId: settled.contextId,
-            artifacts: settled.result?.artifacts ?? [],
-            metadata: {
-              agentUrl: settled.agentUrl,
-              skillId: settled.skillId,
-              durationMs: 0,
-              correlationId: ctx.correlationId,
-              a2aTaskId: settled.a2aTaskId,
-            },
-          };
-          return this.projector.project(result, ctx);
-        }
-        // Still running after budget — return a status message.
-        const latest = this.taskManager.getTask(task.taskId);
-        const elapsedSec = Math.round(
-          (Date.now() - task.createdAt) / 1000,
-        );
-        const agentHint = latest?.statusMessage
-          ? ` Agent status: ${latest.statusMessage}.`
-          : '';
-        const statusResult: CanonicalResult = {
-          status: 'success',
-          taskId: task.taskId,
-          taskState: 'running',
-          sessionId: task.contextId,
-          artifacts: [
-            {
-              type: 'text/plain',
-              data:
-                `Task "${task.taskId}" is still running ` +
-                `(${elapsedSec}s elapsed).${agentHint} ` +
-                `The agent is processing the request in the background. ` +
-                `Call task_result with this taskId to retrieve the answer once ready.`,
-            },
-          ],
-          metadata: {
-            agentUrl: task.agentUrl,
-            skillId: task.skillId,
-            durationMs: 0,
-            correlationId: ctx.correlationId,
-            a2aTaskId: task.a2aTaskId,
-          },
-        };
-        return this.projector.project(statusResult, ctx);
+    if (name === TASK_CANCEL_TOOL) {
+      try {
+        const cancelled = await this.runtime.cancel(task, ctx.correlationId);
+        return this.projector.project(taskResult(cancelled, ctx.correlationId), ctx);
+      } catch (err) {
+        const code =
+          err instanceof Error && 'code' in err && typeof err.code === 'string'
+            ? err.code
+            : 'TASK_CANCEL_FAILED';
+        return error(code, err instanceof Error ? err.message : String(err));
       }
-      const result: CanonicalResult = {
-        status: 'success',
-        taskId: task.taskId,
-        taskState: task.state,
-        sessionId: task.contextId,
-        artifacts: task.result?.artifacts ?? [],
-        metadata: {
-          agentUrl: task.agentUrl,
-          skillId: task.skillId,
-          durationMs: 0,
-          correlationId: ctx.correlationId,
-          a2aTaskId: task.a2aTaskId,
-        },
-      };
-      return this.projector.project(result, ctx);
     }
 
-    if (name === TASK_RESULT_TOOL) {
-      if (task.state === 'completed' && task.result) {
-        return this.projector.project(task.result, ctx);
+    if (name === TASK_REPLY_TOOL) {
+      if (task.state !== 'input-required') {
+        return task.state === 'auth-required'
+          ? error('TASK_AUTH_REQUIRED', 'Authenticate directly with the remote agent')
+          : error('TASK_NOT_WAITING_FOR_INPUT', 'Task is not accepting a reply');
       }
-      if (task.state === 'running') {
-        // Wait for the task to settle, respecting the sync budget so the
-        // LLM doesn't get an instant "still running" and hammer the tool.
-        const settled = await this.waitForTaskSettlement(task, ctx.correlationId);
-        if (settled?.state === 'completed' && settled.result) {
-          return this.projector.project(settled.result, ctx);
-        }
-        if (settled?.state === 'failed') {
-          const err = settled.error ?? {
-            code: 'TASK_FAILED',
-            message: `Task ${settled.taskId} failed`,
-            correlationId: ctx.correlationId,
-          };
-          return this.errorResult(
-            { code: err.code, message: err.message, correlationId: ctx.correlationId, details: { taskId } },
-            ctx,
+
+      const { optionId, interactionId, message } = args;
+      let reply: TaskReply;
+      if (
+        typeof message === 'string' &&
+        message.trim() &&
+        optionId === undefined &&
+        interactionId === undefined
+      ) {
+        reply = { message };
+      } else if (
+        typeof optionId === 'string' &&
+        typeof interactionId === 'string' &&
+        message === undefined
+      ) {
+        if (
+          interactionId !== task.waiting?.interactionId ||
+          !task.waiting.options?.some((option) => option.id === optionId)
+        ) {
+          return error(
+            'TASK_INVALID_OPTION',
+            'The option does not belong to the current input request',
           );
         }
-        // Still running after budget — tell the LLM.
-        const latestTask = this.taskManager.getTask(task.taskId);
-        const elapsedSec = Math.round(
-          (Date.now() - task.createdAt) / 1000,
+        reply = { optionId, interactionId };
+      } else {
+        return error(
+          'VALIDATION_FAILED',
+          'Provide either a message, or an interactionId and optionId',
         );
-        const agentHint = latestTask?.statusMessage
-          ? ` Agent status: ${latestTask.statusMessage}.`
-          : '';
-        const pending: CanonicalResult = {
-          status: 'success',
-          taskId: task.taskId,
-          taskState: 'running',
-          sessionId: task.contextId,
-          artifacts: [
-            {
-              type: 'text/plain',
-              data:
-                `Task "${task.taskId}" is still running ` +
-                `(${elapsedSec}s elapsed).${agentHint} ` +
-                `The agent is still processing. ` +
-                `Call task_result again with this taskId to retrieve the answer once ready.`,
-            },
-          ],
-          metadata: {
-            agentUrl: task.agentUrl,
-            skillId: task.skillId,
-            durationMs: 0,
-            correlationId: ctx.correlationId,
-            a2aTaskId: task.a2aTaskId,
-          },
-        };
-        return this.projector.project(pending, ctx);
       }
-      // failed or cancelled
-      const err = task.error ?? {
-        code: task.state === 'cancelled' ? 'TASK_CANCELLED' : 'TASK_FAILED',
-        message: `Task ${task.taskId} is ${task.state}`,
-        correlationId: ctx.correlationId,
-      };
-      return this.errorResult(
-        {
-          code: err.code,
-          message: err.message,
-          correlationId: ctx.correlationId,
-          details: { taskId },
-        },
-        ctx,
-      );
+      try {
+        const updated = await this.runtime.reply(task, reply, ctx.correlationId);
+        return this.taskOutput(updated, ctx, error);
+      } catch (err) {
+        return error('TASK_REPLY_FAILED', err instanceof Error ? err.message : String(err));
+      }
     }
 
-    // task.cancel
-    try {
-      const cancelled = await this.taskManager.cancelTask(taskId);
-      const result: CanonicalResult = {
-        status: 'success',
-        taskId: cancelled.taskId,
-        taskState: cancelled.state,
-        artifacts: [],
-        metadata: {
-          agentUrl: cancelled.agentUrl,
-          skillId: cancelled.skillId,
-          durationMs: 0,
-          correlationId: ctx.correlationId,
-          a2aTaskId: cancelled.a2aTaskId,
-        },
-      };
-      return this.projector.project(result, ctx);
-    } catch (err) {
-      return this.errorResult(
-        {
-          code:
-            err instanceof Error && 'code' in err
-              ? ((err as unknown as { code: string }).code ?? 'TASK_CANCEL_FAILED')
-              : 'TASK_CANCEL_FAILED',
-          message: err instanceof Error ? err.message : String(err),
-          correlationId: ctx.correlationId,
-          details: { taskId },
-        },
-        ctx,
-      );
-    }
+    const current = await this.readTask(task, ctx.correlationId, signal);
+    return name === TASK_RESULT_TOOL
+      ? this.taskOutput(current, ctx, error)
+      : this.projector.project(taskResult(current, ctx.correlationId), ctx);
   }
 
-  // -------------------------------------------------------------------------
-  // Internals
-  // -------------------------------------------------------------------------
+  private taskOutput(
+    task: BridgeTask,
+    ctx: ProjectionContext,
+    error: (code: string, message: string) => CallToolResult,
+  ): CallToolResult {
+    if (task.state === 'failed' || task.state === 'cancelled') {
+      return error(
+        task.error?.code ?? (task.state === 'cancelled' ? 'TASK_CANCELLED' : 'TASK_FAILED'),
+        task.error?.message ?? 'Task ' + task.taskId + ' is ' + task.state,
+      );
+    }
+    return this.projector.project(taskResult(task, ctx.correlationId), ctx);
+  }
 
-  /**
-   * Wait up to `syncBudgetMs` for a running task to reach a terminal state.
-   *
-   * For deferred dispatches (sync-budget exceeded on the initial call), the
-   * background `deferDispatchCompletion` handler updates the local task
-   * store — so we poll the store at short intervals.
-   *
-   * For tasks with a real A2A task ID, we also try `refreshTask()` to
-   * actively re-query the remote agent.
-   *
-   * Returns the settled `BridgeTask` if it reached a terminal state within
-   * the budget, or `undefined` if it's still running.
-   */
-  private async waitForTaskSettlement(
+  private async readTask(
     task: BridgeTask,
     correlationId: string,
-  ): Promise<BridgeTask | undefined> {
-    const POLL_INTERVAL_MS = 2_000;
+    signal?: AbortSignal,
+  ): Promise<BridgeTask> {
+    if (isTerminalTaskState(task.state) || signal?.aborted) return task;
     const deadline = Date.now() + this.syncBudgetMs;
-
-    while (Date.now() < deadline) {
-      // Check if the background handler already settled the task.
-      const current = this.taskManager.getTask(task.taskId);
-      if (current && current.state !== 'running') {
-        return current;
+    let current = await this.refreshTask(task, correlationId, signal);
+    while (current.state === 'running' && !signal?.aborted && Date.now() < deadline) {
+      try {
+        await delay(Math.min(2_000, deadline - Date.now()), undefined, { signal });
+      } catch {
+        break;
       }
-
-      // Try an active re-query for tasks with a real A2A task ID.
-      if (current) {
-        const refreshed = await this.refreshTask(current, correlationId);
-        if (refreshed && refreshed.state !== 'running') {
-          return refreshed;
-        }
+      current = this.taskManager.getTask(task.taskId) ?? current;
+      if (current.state === 'running' && !signal?.aborted) {
+        current = await this.refreshTask(current, correlationId, signal);
       }
-
-      // Wait before next poll, but don't overshoot the deadline.
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
-      await new Promise((r) => setTimeout(r, Math.min(POLL_INTERVAL_MS, remaining)));
     }
-
-    // Final check after the budget.
-    const final = this.taskManager.getTask(task.taskId);
-    return final && final.state !== 'running' ? final : undefined;
+    return current;
   }
 
-  /**
-   * Re-query the remote A2A agent for the latest task state.
-   * If the task has reached a terminal state, updates the local BridgeTask
-   * store and returns the refreshed task. Returns `undefined` when the
-   * dispatcher does not support `getTask()` or the query fails.
-   */
   private async refreshTask(
     task: BridgeTask,
     correlationId: string,
-  ): Promise<BridgeTask | undefined> {
-    // Deferred dispatches (sync-budget exceeded) use a placeholder a2aTaskId.
-    // The background handler will update the task when the dispatch settles;
-    // we cannot re-query the agent without a real task ID.
-    if (task.a2aTaskId.startsWith('pending:')) return undefined;
-    if (!this.dispatcher.getTask) return undefined;
+    signal?: AbortSignal,
+  ): Promise<BridgeTask> {
+    if (!this.dispatcher.getTask || task.a2aTaskId === PENDING_TASK_ID) return task;
     try {
-      const auth = this.authProviders.get(task.agentUrl);
       const fresh = await this.dispatcher.getTask({
         agentUrl: task.agentUrl,
         a2aTaskId: task.a2aTaskId,
-        auth,
+        auth: this.authProviders.get(task.agentUrl),
         correlationId,
+        signal,
       });
 
-      if (fresh.kind === 'final') {
-        const result: CanonicalResult = {
-          status: 'success',
-          artifacts: fresh.artifacts ?? [],
-          metadata: {
-            agentUrl: task.agentUrl,
-            skillId: task.skillId,
-            durationMs: 0,
-            correlationId,
-            a2aTaskId: task.a2aTaskId,
-          },
-        };
-        return this.taskManager.updateTaskState(task.taskId, {
-          newState: 'completed',
-          result,
-        });
-      }
-
-      if (fresh.kind === 'error') {
-        return this.taskManager.updateTaskState(task.taskId, {
-          newState: 'failed',
-          error: {
-            code: fresh.code,
-            message: fresh.message,
-            correlationId,
-          },
-        });
-      }
-
-      // Still running — persist the latest status message if available.
-      if (fresh.statusMessage) {
-        this.taskManager.updateStatusMessage(task.taskId, fresh.statusMessage);
-      }
-      return undefined;
+      const current = this.taskManager.getTask(task.taskId);
+      if (!current || current !== task) return current ?? task;
+      // A transport error does not tell us whether the remote task settled.
+      if (
+        fresh.kind === 'error' &&
+        !fresh.a2aTaskId &&
+        !['A2A_TASK_FAILED', 'A2A_TASK_REJECTED', 'A2A_TASK_CANCELLED'].includes(fresh.code)
+      )
+        return current;
+      return this.runtime.applyResponse(current, fresh, correlationId);
     } catch {
-      // getTask() failed (network, unsupported, …) — degrade gracefully.
-      return undefined;
+      return this.taskManager.getTask(task.taskId) ?? task;
     }
   }
 
@@ -559,10 +400,7 @@ export class BridgeEngine {
     };
   }
 
-  private errorResult(
-    error: BridgeError,
-    _ctx: ProjectionContext,
-  ): CallToolResult {
+  private errorResult(error: BridgeError, _ctx: ProjectionContext): CallToolResult {
     return {
       content: [
         {
