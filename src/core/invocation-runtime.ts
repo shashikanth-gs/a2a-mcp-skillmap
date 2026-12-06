@@ -23,6 +23,7 @@ import type {
   CanonicalResult,
   FieldError,
   InvocationContext,
+  ResolvedAgent,
   ResolvedSkill,
   ToolSource,
   WaitingRequest,
@@ -83,6 +84,8 @@ export type A2ADispatchTaskHandle = Extract<A2ADispatchResponse, { kind: 'task-h
 
 /** Pluggable transport that sends a validated invocation to an A2A agent. */
 export interface A2ADispatcher {
+  updateAgent?(agent: ResolvedAgent): void;
+
   dispatch(params: {
     agentUrl: string;
     skillId: string;

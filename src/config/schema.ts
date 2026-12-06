@@ -45,6 +45,8 @@ export const BridgeConfigSchema = z.object({
         name: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/).optional(),
         allowedHosts: z.array(z.string().regex(/^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]+)?$/)).optional(),
         headers: z.record(z.string().refine(validHeaderName, 'Invalid or reserved request header'), z.string().refine(validHeaderValue, 'Invalid request header value')).optional(),
+        transport: z.enum(['json-rpc', 'rest']).optional(),
+        protocolVersion: z.enum(['1.0', '0.3']).optional(),
         blockPrivateNetworks: z.boolean().optional(),
         cardTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),
         requestTimeoutMs: z.number().int().min(1).max(2_147_483_647).optional(),

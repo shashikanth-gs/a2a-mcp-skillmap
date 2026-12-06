@@ -28,6 +28,8 @@ export interface RawConfig {
     headers?: Record<string, string>;
     allowedHosts?: string[];
     blockPrivateNetworks?: boolean;
+    transport?: 'json-rpc' | 'rest';
+    protocolVersion?: '1.0' | '0.3';
     cardTimeoutMs?: number;
     requestTimeoutMs?: number;
     auth?: { mode?: string; token?: string; headerName?: string };

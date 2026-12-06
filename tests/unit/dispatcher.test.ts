@@ -1,271 +1,137 @@
-import { describe, it, expect, vi } from 'vitest';
+import { Message, Task, type Part, type SendMessageResult } from '@a2a-js/sdk';
+import type { Client } from '@a2a-js/sdk/client';
+import { fromJsonRpcErrorResponse } from '@a2a-js/sdk/errors';
+import { describe, expect, it, vi } from 'vitest';
 import { DefaultA2ADispatcher } from '../../src/a2a/dispatcher.js';
-import type { A2AClient } from '@a2a-js/sdk/client';
 
-/**
- * We exercise the dispatcher with a hand-rolled stub A2AClient so we can
- * assert how each SDK response shape is mapped to A2ADispatchResponse.
- */
+const args = { agentUrl: 'https://a.com', skillId: 's', args: {}, correlationId: 'c' };
+const message = Message.fromJSON({
+  messageId: 'm',
+  contextId: 'remote-context',
+  role: 'ROLE_AGENT',
+  parts: [],
+});
+const running = Task.fromJSON({
+  id: 'remote-1',
+  contextId: 'remote-context',
+  status: { state: 'TASK_STATE_WORKING' },
+});
+const completed = Task.fromJSON({
+  id: 'remote-2',
+  contextId: 'remote-context',
+  status: { state: 'TASK_STATE_COMPLETED' },
+  artifacts: [
+    {
+      artifactId: 'a',
+      parts: [{ text: 'answer' }, { raw: 'aGk=', mediaType: 'image/png', filename: 'test.png' }],
+    },
+  ],
+});
 
-interface StubSendResult {
-  result?: { kind: 'task' | 'message'; [k: string]: unknown };
-  error?: { code: number | string; message: string };
-}
-
-function stubClient(response: StubSendResult): A2AClient {
-  return {
-    sendMessage: async () => response,
-  } as unknown as A2AClient;
+function stubClient(response: SendMessageResult | undefined): Client {
+  return { sendMessage: async () => response } as unknown as Client;
 }
 
 describe('DefaultA2ADispatcher', () => {
-  it('maps a running task response to a task-handle', async () => {
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () =>
-        stubClient({
-          result: {
-            kind: 'task',
-            id: 'remote-1',
-            status: { state: 'running' },
+  it('maps a running task to an acknowledged task handle', async () => {
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => stubClient(running) });
+    await expect(dispatcher.dispatch(args)).resolves.toEqual({
+      kind: 'task-handle',
+      a2aTaskId: 'remote-1',
+      contextId: 'remote-context',
+      statusMessage: undefined,
+    });
+  });
+
+  it('maps a completed task with multimodal artifacts', async () => {
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => stubClient(completed) });
+    await expect(dispatcher.dispatch(args)).resolves.toMatchObject({
+      kind: 'final',
+      contextId: 'remote-context',
+      artifacts: [
+        {
+          data: {
+            parts: [
+              { kind: 'text', text: 'answer' },
+              { kind: 'file', file: { bytes: 'aGk=', mimeType: 'image/png', name: 'test.png' } },
+            ],
           },
-        }),
+        },
+      ],
     });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out).toEqual({ kind: 'task-handle', a2aTaskId: 'remote-1' });
   });
 
-  it('maps a completed task response to a final result', async () => {
-    const d = new DefaultA2ADispatcher({
+  it('maps a message to a final result', async () => {
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => stubClient(message) });
+    await expect(dispatcher.dispatch(args)).resolves.toMatchObject({
+      kind: 'final',
+      contextId: 'remote-context',
+    });
+  });
+
+  it('maps a rejected SDK request to a protocol error', async () => {
+    const dispatcher = new DefaultA2ADispatcher({
       clientFactory: () =>
-        stubClient({
-          result: {
-            kind: 'task',
-            id: 'remote-2',
-            status: { state: 'completed' },
-            artifacts: [{ artifactId: 'a', parts: [] }],
+        ({
+          sendMessage: async () => {
+            throw fromJsonRpcErrorResponse({
+              jsonrpc: '2.0',
+              id: 1,
+              error: { code: -32603, message: 'boom' },
+            });
           },
-        }),
+        }) as unknown as Client,
     });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out.kind).toBe('final');
-  });
-
-  it('maps a message response to a final result', async () => {
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () =>
-        stubClient({
-          result: {
-            kind: 'message',
-            messageId: 'm',
-            role: 'agent',
-            parts: [],
-          },
-        }),
-    });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out.kind).toBe('final');
-  });
-
-  it('maps an error response to A2ADispatchResponse.error', async () => {
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () =>
-        stubClient({
-          error: { code: -32603, message: 'boom' },
-        }),
-    });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out).toMatchObject({ kind: 'error', message: 'boom' });
-  });
-
-  it('returns A2A_EMPTY_RESPONSE when result is missing', async () => {
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () => stubClient({}),
-    });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out).toEqual({
+    await expect(dispatcher.dispatch(args)).resolves.toMatchObject({
       kind: 'error',
-      code: 'A2A_EMPTY_RESPONSE',
-      message: 'empty response',
+      code: '-32603',
+      message: 'boom',
     });
   });
 
-  it('returns A2A_UNKNOWN_RESULT for unexpected result kinds', async () => {
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () =>
-        stubClient({
-          result: { kind: 'weird' } as unknown as {
-            kind: 'task' | 'message';
-          },
-        }),
-    });
-    const out = await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(out.kind).toBe('error');
+  it.each([
+    [undefined, 'A2A_EMPTY_RESPONSE'],
+    [{} as SendMessageResult, 'A2A_UNKNOWN_RESULT'],
+  ])('handles an absent or malformed A2A result', async (result, code) => {
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory: () => stubClient(result) });
+    await expect(dispatcher.dispatch(args)).resolves.toMatchObject({ kind: 'error', code });
   });
 
-  it('passes auth-bag headers through the default client factory path', async () => {
-    // We don't exercise the default factory (it would hit the network).
-    // Instead, verify the dispatcher still resolves when auth is supplied
-    // and the custom factory echoes it via the closure.
-    let sawAuth = false;
-    const d = new DefaultA2ADispatcher({
-      clientFactory: (_url, auth) => {
-        if (auth) sawAuth = true;
-        return stubClient({
-          result: {
-            kind: 'task',
-            id: 'r',
-            status: { state: 'running' },
-          },
-        });
-      },
-    });
-    await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-      auth: {
-        applyAuth: () => {},
-        redactedDescription: () => 'none',
-      },
-    });
-    expect(sawAuth).toBe(true);
+  it('passes agent credentials to the client factory and caches by URL', async () => {
+    const clientFactory = vi.fn(() => stubClient(running));
+    const dispatcher = new DefaultA2ADispatcher({ clientFactory });
+    const auth = { applyAuth: () => {}, redactedDescription: () => 'none' };
+    await dispatcher.dispatch({ ...args, auth });
+    await dispatcher.dispatch({ ...args, auth });
+    expect(clientFactory).toHaveBeenCalledExactlyOnceWith(args.agentUrl, auth);
   });
 
-  it('caches clients per agentUrl', async () => {
-    let factoryCalls = 0;
-    const d = new DefaultA2ADispatcher({
-      clientFactory: () => {
-        factoryCalls++;
-        return stubClient({
-          result: {
-            kind: 'task',
-            id: 'remote-x',
-            status: { state: 'running' },
-          },
-        });
-      },
-    });
-    await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    await d.dispatch({
-      agentUrl: 'https://a.com',
-      skillId: 's',
-      args: {},
-      correlationId: 'c',
-    });
-    expect(factoryCalls).toBe(1);
-  });
-
-  describe('part type selection', () => {
-    function captureDispatcher() {
-      let capturedParts: unknown[] = [];
-      const d = new DefaultA2ADispatcher({
+  it.each([
+    [true, { message: 'hello' }, { $case: 'text', value: 'hello' }],
+    [true, { query: 'lookup' }, { $case: 'text', value: '{"query":"lookup"}' }],
+    [
+      false,
+      { message: 'hello' },
+      { $case: 'data', value: { skillId: 's', args: { message: 'hello' } } },
+    ],
+    [undefined, {}, { $case: 'data', value: { skillId: 's', args: {} } }],
+  ] as const)(
+    'chooses a request part from the fallback option',
+    async (fallback, input, expected) => {
+      let parts: Part[] = [];
+      const dispatcher = new DefaultA2ADispatcher({
         clientFactory: () =>
           ({
-            sendMessage: async (req: { message: { parts: unknown[] } }) => {
-              capturedParts = req.message.parts;
-              return { result: { kind: 'message', messageId: 'm', role: 'agent', parts: [] } };
+            sendMessage: async (request: { message: { parts: Part[] } }) => {
+              parts = request.message.parts;
+              return message;
             },
-          }) as unknown as A2AClient,
+          }) as unknown as Client,
       });
-      return { d, getParts: () => capturedParts };
-    }
-
-    it('sends a text part when fallback=true with a message arg', async () => {
-      const { d, getParts } = captureDispatcher();
-      await d.dispatch({
-        agentUrl: 'https://a.com',
-        skillId: 's',
-        args: { message: 'hello from text-only agent' },
-        correlationId: 'c',
-        fallback: true,
-      });
-      const parts = getParts() as Array<{ kind: string; text?: string }>;
-      expect(parts).toHaveLength(1);
-      expect(parts[0].kind).toBe('text');
-      expect(parts[0].text).toBe('hello from text-only agent');
-    });
-
-    it('sends a text part when fallback=true with non-message args (JSON-serialized)', async () => {
-      const { d, getParts } = captureDispatcher();
-      await d.dispatch({
-        agentUrl: 'https://a.com',
-        skillId: 's',
-        args: { query: 'error count', timeRange: '30m' },
-        correlationId: 'c',
-        fallback: true,
-      });
-      const parts = getParts() as Array<{ kind: string; text?: string }>;
-      expect(parts[0].kind).toBe('text');
-      expect(parts[0].text).toBe(JSON.stringify({ query: 'error count', timeRange: '30m' }));
-    });
-
-    it('sends a data part when fallback=false (normal structured skill)', async () => {
-      const { d, getParts } = captureDispatcher();
-      await d.dispatch({
-        agentUrl: 'https://a.com',
-        skillId: 'log-analysis',
-        args: { message: 'check errors' },
-        correlationId: 'c',
-        fallback: false,
-      });
-      const parts = getParts() as Array<{
-        kind: string;
-        data?: { skillId: string; args: unknown };
-      }>;
-      expect(parts).toHaveLength(1);
-      expect(parts[0].kind).toBe('data');
-      expect(parts[0].data?.skillId).toBe('log-analysis');
-      expect(parts[0].data?.args).toEqual({ message: 'check errors' });
-    });
-
-    it('sends a data part when fallback is omitted (default)', async () => {
-      const { d, getParts } = captureDispatcher();
-      await d.dispatch({
-        agentUrl: 'https://a.com',
-        skillId: 's',
-        args: {},
-        correlationId: 'c',
-      });
-      const parts = getParts() as Array<{ kind: string }>;
-      expect(parts[0].kind).toBe('data');
-    });
-  });
+      await dispatcher.dispatch({ ...args, args: input, fallback });
+      expect(parts.map(({ content }) => content)).toEqual([expected]);
+    },
+  );
 });
 
 describe('A2A task operations', () => {

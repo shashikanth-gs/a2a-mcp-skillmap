@@ -7,6 +7,7 @@
  */
 
 import type { ZodType } from 'zod';
+import type { AgentCard } from '@a2a-js/sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
 // ---------------------------------------------------------------------------
@@ -25,6 +26,7 @@ export interface ResolvedAgent {
   description?: string;
   skills: ResolvedSkill[];
   toolPrefix?: string;
+  a2aCard?: AgentCard;
   rawCard: unknown; // AgentCard from @a2a-js/sdk — use unknown to avoid tight coupling
 }
 
@@ -199,6 +201,8 @@ export interface ResponseProjector {
 
 /** Per-agent request policy. */
 export interface AgentConnectionPolicy {
+  transport?: 'json-rpc' | 'rest';
+  protocolVersion?: '1.0' | '0.3';
   allowedHosts?: string[];
   blockPrivateNetworks?: boolean;
   cardTimeoutMs?: number;

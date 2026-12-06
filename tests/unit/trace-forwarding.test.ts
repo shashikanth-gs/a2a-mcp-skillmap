@@ -4,7 +4,8 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import type { A2AClient } from '@a2a-js/sdk/client';
+import type { Client } from '@a2a-js/sdk/client';
+import { Message } from '@a2a-js/sdk';
 import { DefaultA2ADispatcher } from '../../src/a2a/dispatcher.js';
 import {
   parseTraceparent,
@@ -134,9 +135,9 @@ function capturingClient() {
     sendMessage: async (p: Record<string, any>) => {
       sent.push(p);
       outbound.push(currentOutboundTrace()?.traceparent);
-      return { result: { kind: 'message', messageId: 'r', role: 'agent', parts: [] } };
+      return Message.fromJSON({ messageId: 'r', role: 'ROLE_AGENT', parts: [] });
     },
-  } as unknown as A2AClient;
+  } as unknown as Client;
   return { client, sent, outbound };
 }
 
@@ -159,7 +160,7 @@ describe('DefaultA2ADispatcher trace forwarding', () => {
   it('adds no metadata when there is nothing to forward (previous behaviour)', async () => {
     const { client, sent, outbound } = capturingClient();
     await new DefaultA2ADispatcher({ clientFactory: () => client }).dispatch(dispatchArgs);
-    expect(sent[0]!.message).not.toHaveProperty('metadata');
+    expect(sent[0]!.message.metadata).toBeUndefined();
     expect(outbound[0]).toBeUndefined();
   });
 

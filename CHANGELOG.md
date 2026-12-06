@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
 
 ### Added
+- Discover A2A v1.0 and v0.3 cards and use JSON-RPC or REST via the A2A SDK 1.x. An agent can explicitly select a protocol version or prefer a transport.
 - Per-agent custom headers and `${ENV}` / `${ENV:-default}` interpolation in config values.
 - Per-agent `name` aliases provide stable tool prefixes independently of card names. `--require-all` enables strict startup.
 - Keyless end-to-end tests drive the built CLI against a real wrapper over stdio and HTTP on Node 20 and 22. A weekly workflow checks compatibility with the latest wrapper release.

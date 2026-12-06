@@ -1,66 +1,66 @@
-import type { Message, Task } from '@a2a-js/sdk';
+import {
+  Role,
+  TaskState,
+  type Artifact,
+  type Message,
+  type Part,
+  type SendMessageResult,
+  type Task,
+} from '@a2a-js/sdk';
 import type { A2ADispatchResponse } from '../core/invocation-runtime.js';
 import type { WaitingRequest } from '../types/index.js';
 
-/** URI identifying A2A trace/telemetry sideband artifacts. */
-const TRACE_EXTENSION_URI = 'urn:x-a2a:trace:v1';
+export const TRACE_EXTENSION_URI = 'urn:x-a2a:trace:v1';
 
-/**
- * Returns true for artifacts tagged as observability sideband.
- * These should be forwarded to telemetry sinks, never to the MCP caller / LLM.
- */
-function isTraceArtifact(artifact: unknown): boolean {
-  if (!artifact || typeof artifact !== 'object') return false;
-  const exts = (artifact as Record<string, unknown>)['extensions'];
-  return Array.isArray(exts) && exts.includes(TRACE_EXTENSION_URI);
-}
-
-/**
- * Extract a plain-text status hint from an A2A task status message.
- * Returns `undefined` when there is nothing useful to surface.
- */
-function extractStatusMessage(statusMsg: unknown): string | undefined {
-  if (!statusMsg || typeof statusMsg !== 'object') return undefined;
-  const parts = (statusMsg as Record<string, unknown>)['parts'];
-  if (!Array.isArray(parts)) return undefined;
-  const texts: string[] = [];
-  for (const p of parts) {
-    if (p && typeof p === 'object' && (p as Record<string, unknown>)['kind'] === 'text') {
-      const t = (p as Record<string, unknown>)['text'];
-      if (typeof t === 'string' && t.trim()) texts.push(t.trim());
+function normalizePart(part: Part): Record<string, unknown>[] {
+  const metadata = part.metadata ? { metadata: part.metadata } : {};
+  const content = part.content;
+  if (!content) return [];
+  switch (content.$case) {
+    case 'text':
+      return [{ kind: 'text', text: content.value, ...metadata }];
+    case 'data':
+      return [{ kind: 'data', data: content.value, ...metadata }];
+    case 'raw':
+    case 'url': {
+      return [
+        {
+          kind: 'file',
+          file: {
+            ...(content.$case === 'raw'
+              ? { bytes: content.value.toString('base64') }
+              : { uri: content.value }),
+            ...(part.filename ? { name: part.filename } : {}),
+            ...(part.mediaType ? { mimeType: part.mediaType } : {}),
+          },
+          ...metadata,
+        },
+      ];
     }
   }
-  return texts.length > 0 ? texts.join(' ') : undefined;
 }
 
-/**
- * Build a `final` dispatch response from a completed A2A task, applying
- * trace-artifact filtering and the history-fallback heuristic.
- * Shared by `dispatch()` and `getTask()`.
- */
-function buildCompletedResponse(result: Task): A2ADispatchResponse {
-  const allArtifacts: unknown[] = result.artifacts ?? [];
-
-  const answerArtifacts = allArtifacts.filter((a) => !isTraceArtifact(a));
-
-  let finalArtifacts = answerArtifacts;
-  if (finalArtifacts.length === 0) {
-    const history = result.history ?? [];
-    const lastAgentMsg = [...history].reverse().find((m) => m.role === 'agent');
-    if (lastAgentMsg) {
-      finalArtifacts = [lastAgentMsg];
-    }
-  }
-
+function normalizeMessage(message: Message): Record<string, unknown> {
   return {
-    kind: 'final',
-    a2aTaskId: result.id,
-    contextId: result.contextId,
-    artifacts: finalArtifacts.map((a) => ({
-      type: 'application/json',
-      data: a,
-    })),
+    ...message,
+    kind: 'message',
+    role: message.role === Role.ROLE_AGENT ? 'agent' : 'user',
+    parts: message.parts.flatMap(normalizePart),
   };
+}
+
+function normalizeArtifact(artifact: Artifact): Record<string, unknown> {
+  return { ...artifact, parts: artifact.parts.flatMap(normalizePart) };
+}
+
+export function statusText(message?: Message): string | undefined {
+  return (
+    message?.parts
+      .flatMap(({ content }) =>
+        content?.$case === 'text' && content.value.trim() ? [content.value.trim()] : [],
+      )
+      .join(' ') || undefined
+  );
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -74,7 +74,10 @@ function extractWaitingRequest(
   text: string | undefined,
 ): WaitingRequest {
   const payload = (message?.parts ?? [])
-    .flatMap((part) => (part.kind === 'data' && record(part.data) ? [part.data] : []))
+    .flatMap(({ content }) => {
+      const data = content?.$case === 'data' ? record(content.value) : undefined;
+      return data ? [data] : [];
+    })
     .find((data) => typeof data.interactionId === 'string' && record(data.interaction));
   const interaction = record(payload?.interaction);
   const subject = record(interaction?.subject);
@@ -93,7 +96,7 @@ function extractWaitingRequest(
     : undefined;
   return {
     ...(text !== undefined ? { message: text } : {}),
-    ...(message?.parts ? { parts: message.parts } : {}),
+    ...(message?.parts ? { parts: message.parts.flatMap(normalizePart) } : {}),
     ...(typeof payload?.interactionId === 'string' ? { interactionId: payload.interactionId } : {}),
     ...(typeof interaction?.kind === 'string' ? { kind: interaction.kind } : {}),
     ...(typeof interaction?.title === 'string' ? { title: interaction.title } : {}),
@@ -104,34 +107,71 @@ function extractWaitingRequest(
   };
 }
 
+function answerArtifacts(task: Task): Record<string, unknown>[] {
+  const artifacts = task.artifacts
+    .filter((item) => !item.extensions?.includes(TRACE_EXTENSION_URI))
+    .map(normalizeArtifact);
+  if (artifacts.length > 0) return artifacts;
+  const message = [...task.history].reverse().find((item) => item.role === Role.ROLE_AGENT);
+  return message ? [normalizeMessage(message)] : [];
+}
+
 export function normalizeRemoteTask(task: Task): A2ADispatchResponse {
   const { state, message } = task.status ?? {};
-  const identity = { a2aTaskId: task.id, contextId: task.contextId };
-  const statusMessage = extractStatusMessage(message);
-  if (state === 'completed') return buildCompletedResponse(task);
-  if (state === 'failed' || state === 'rejected' || state === 'canceled') {
+  const identity = { a2aTaskId: task.id, contextId: task.contextId || undefined };
+  const statusMessage = statusText(message);
+  switch (state) {
+    case TaskState.TASK_STATE_COMPLETED:
+      return {
+        kind: 'final',
+        ...identity,
+        artifacts: answerArtifacts(task).map((data) => ({ type: 'application/json', data })),
+      };
+    case TaskState.TASK_STATE_FAILED:
+      return {
+        kind: 'error',
+        ...identity,
+        code: 'A2A_TASK_FAILED',
+        message: statusMessage ?? 'Task failed',
+      };
+    case TaskState.TASK_STATE_REJECTED:
+      return {
+        kind: 'error',
+        ...identity,
+        code: 'A2A_TASK_REJECTED',
+        message: statusMessage ?? 'Task rejected',
+      };
+    case TaskState.TASK_STATE_CANCELED:
+      return {
+        kind: 'error',
+        ...identity,
+        code: 'A2A_TASK_CANCELLED',
+        message: statusMessage ?? 'Task was cancelled by the agent',
+      };
+    case TaskState.TASK_STATE_INPUT_REQUIRED:
+    case TaskState.TASK_STATE_AUTH_REQUIRED:
+      return {
+        kind: 'task-handle',
+        ...identity,
+        statusMessage,
+        state: state === TaskState.TASK_STATE_INPUT_REQUIRED ? 'input-required' : 'auth-required',
+        waiting: extractWaitingRequest(message, statusMessage),
+      };
+    default:
+      return { kind: 'task-handle', ...identity, statusMessage };
+  }
+}
+
+export function normalizeRemoteResult(result: SendMessageResult | undefined): A2ADispatchResponse {
+  if (!result) return { kind: 'error', code: 'A2A_EMPTY_RESPONSE', message: 'Empty A2A response' };
+  if ('id' in result) return normalizeRemoteTask(result);
+  if ('messageId' in result) {
     return {
-      kind: 'error',
-      ...identity,
-      code:
-        state === 'canceled'
-          ? 'A2A_TASK_CANCELLED'
-          : state === 'failed'
-            ? 'A2A_TASK_FAILED'
-            : 'A2A_TASK_REJECTED',
-      message:
-        statusMessage ??
-        (state === 'canceled' ? 'Task was cancelled by the agent' : 'Task ' + state),
+      kind: 'final',
+      contextId: result.contextId || undefined,
+      a2aTaskId: result.taskId || undefined,
+      artifacts: [{ type: 'application/json', data: normalizeMessage(result) }],
     };
   }
-  if (state === 'input-required' || state === 'auth-required') {
-    return {
-      kind: 'task-handle',
-      ...identity,
-      statusMessage,
-      state,
-      waiting: extractWaitingRequest(message, statusMessage),
-    };
-  }
-  return { kind: 'task-handle', ...identity, statusMessage };
+  return { kind: 'error', code: 'A2A_UNKNOWN_RESULT', message: 'Unknown A2A response' };
 }

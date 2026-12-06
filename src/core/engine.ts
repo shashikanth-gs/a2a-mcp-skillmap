@@ -118,6 +118,7 @@ export class BridgeEngine {
       this.registry.registerAgent(cfg);
     }
     const resolved = await this.registry.resolveAll();
+    for (const agent of resolved) this.dispatcher.updateAgent?.(agent);
     const agents = resolved.map((a) => applyFallbackSkill(a, this.fallbackTool));
 
     this.tools = this.toolGenerator.generateTools(agents);

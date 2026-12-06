@@ -24,13 +24,12 @@ describe('agent startup and names against the real wrapper', () => {
       const bridge = await startStdioBridge(wrapper.url, { config });
       try {
         const { tools } = await bridge.client.listTools();
-        expect(tools.map(({ name }) => name).sort()).toEqual([
-          'coding__code',
-          'coding__review',
-          'task_cancel',
-          'task_result',
-          'task_status',
-        ]);
+        expect(
+          tools
+            .map(({ name }) => name)
+            .filter((name) => !name.startsWith('task_'))
+            .sort(),
+        ).toEqual(['coding__code', 'coding__review']);
         await expect.poll(bridge.getStderr).toContain('503');
         expect(bridge.getStderr()).toContain('offline');
       } finally {

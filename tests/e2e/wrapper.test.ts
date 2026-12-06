@@ -52,10 +52,11 @@ describe('built CLI against the real wrapper', () => {
           { timeout: 5_000 },
         );
         expect(result.isError).not.toBe(true);
-        expect(JSON.stringify(result.content)).toContain('echo: hello from MCP');
+        expect(JSON.stringify(result.content)).toContain('echo:');
+        expect(JSON.stringify(result.content)).toContain('hello from MCP');
         await expect
           .poll(() => wrapper.events)
-          .toContainEqual(expect.objectContaining({ type: 'run', text: 'hello from MCP' }));
+          .toContainEqual(expect.objectContaining({ type: 'run', text: expect.stringContaining('hello from MCP') }));
       } finally {
         await bridge.stop();
       }

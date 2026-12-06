@@ -79,6 +79,7 @@ function joinPath(baseUrl: string, path: string): string {
 export async function resolveCardUrl(
   input: string,
   fetchImpl: typeof fetch = fetch,
+  headers: HeadersInit = { Accept: 'application/json' },
 ): Promise<ResolvedCard> {
   const source = parseAgentUrl(input);
   const candidates = EXPLICIT_CARD_RE.test(source.pathname)
@@ -94,7 +95,7 @@ export async function resolveCardUrl(
   for (const url of candidates) {
     try {
       const response = await fetchImpl(url, {
-        headers: { Accept: 'application/json' },
+        headers,
       });
       if (response.ok) {
         return { cardUrl: response.url || url, cardText: await response.text() };

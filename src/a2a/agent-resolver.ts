@@ -15,13 +15,15 @@
  */
 
 import { z } from 'zod';
+import { DefaultAgentCardResolver } from '@a2a-js/sdk/client';
+import type { AgentCard } from '@a2a-js/sdk';
 import type { AgentAuthProvider, AgentConnectionPolicy, ResolvedAgent } from '../types/index.js';
 import {
   normalizeSkills,
   type A2AAgentMeta,
   type A2AInputSkill,
 } from './skill-normalizer.js';
-import { parseAgentUrl, resolveCardUrl } from './card-url.js';
+import { CardUrlResolutionError, parseAgentUrl, resolveCardUrl } from './card-url.js';
 import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
 
 // ---------------------------------------------------------------------------
@@ -33,7 +35,12 @@ export const AgentCardShapeSchema = z.object({
   name: z.string().min(1),
   description: z.string().default(''),
   version: z.string().min(1),
-  url: z.string().min(1),
+  url: z.string().min(1).optional(),
+  supportedInterfaces: z.array(z.object({
+    url: z.string().min(1),
+    protocolBinding: z.string().min(1),
+    protocolVersion: z.string().min(1),
+  })).min(1).optional(),
   protocolVersion: z.string().optional(),
   defaultInputModes: z.array(z.string()).default([]),
   defaultOutputModes: z.array(z.string()).default([]),
@@ -48,6 +55,8 @@ export const AgentCardShapeSchema = z.object({
       inputSchema: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
+}).refine((card) => card.url !== undefined || card.supportedInterfaces !== undefined, {
+  message: 'Expected url or supportedInterfaces',
 });
 
 export type AgentCardShape = z.infer<typeof AgentCardShapeSchema>;
@@ -148,9 +157,10 @@ export class AgentResolver {
       );
     }
     const card = parsed.data;
+    let a2aCard: AgentCard | undefined;
     if (this.fetcher === defaultAgentCardFetcher) {
       try {
-        validateAgentEndpoint(agentUrl, parseAgentUrl(card.url, fetched.cardUrl).href, policy);
+        a2aCard = prepareAgentCard(fetched.raw, agentUrl, fetched.cardUrl, policy);
       } catch (error) {
         throw new AgentResolutionError(
           error instanceof Error ? error.message : 'Invalid agent endpoint',
@@ -179,6 +189,7 @@ export class AgentResolver {
       description: card.description,
       skills: accepted,
       rawCard: fetched.raw,
+      ...(a2aCard ? { a2aCard } : {}),
     };
   }
 }
@@ -230,13 +241,27 @@ function deriveAgentId(card: AgentCardShape, agentUrl: string): string {
  * Default fetcher: probe well-known paths via our `resolveCardUrl` helper,
  * optionally wiring outbound auth headers via a custom fetchImpl.
  */
-async function defaultAgentCardFetcher(
+export async function defaultAgentCardFetcher(
   agentUrl: string,
   auth?: AgentAuthProvider,
   policy?: AgentConnectionPolicy,
 ): Promise<{ cardUrl: string; raw: unknown }> {
   const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'card' });
-  const { cardUrl, cardText } = await resolveCardUrl(agentUrl, fetchImpl);
+  const fetchCard = (version: '1.0' | '0.3') =>
+    resolveCardUrl(agentUrl, fetchImpl, { Accept: 'application/json', 'A2A-Version': version });
+  const firstVersion = policy?.protocolVersion ?? '1.0';
+  let response;
+  try {
+    response = await fetchCard(firstVersion);
+  } catch (error) {
+    if (
+      policy?.protocolVersion !== undefined ||
+      !(error instanceof CardUrlResolutionError) ||
+      !error.attempts.some(({ status }) => status !== undefined && [400, 406, 415, 426].includes(status))
+    ) throw error;
+    response = await fetchCard('0.3');
+  }
+  const { cardUrl, cardText } = response;
   let raw: unknown;
   try {
     raw = JSON.parse(cardText);
@@ -244,4 +269,28 @@ async function defaultAgentCardFetcher(
     throw new Error('Invalid agent card JSON');
   }
   return { cardUrl, raw };
+}
+
+const sdkCardResolver = new DefaultAgentCardResolver({ legacyCompat: { enabled: true } });
+
+export function prepareAgentCard(
+  raw: unknown,
+  agentUrl: string,
+  cardUrl: string,
+  policy?: AgentConnectionPolicy,
+): AgentCard {
+  const card = sdkCardResolver.normalizeAgentCard(raw);
+  const interfaces = (card?.supportedInterfaces ?? [])
+    .filter((entry) => /^(?:JSONRPC|HTTP\+JSON)$/i.test(entry.protocolBinding))
+    .flatMap((entry) => {
+      const version = /^(1\.0|0\.3)(?:\.\d+)?$/.exec(entry.protocolVersion)?.[1];
+      if (!version || (policy?.protocolVersion && policy.protocolVersion !== version)) return [];
+      const endpoint = parseAgentUrl(entry.url, cardUrl);
+      const url = validateAgentEndpoint(agentUrl, endpoint.href, policy);
+      return [{ ...entry, url: url.href, protocolVersion: version }];
+    });
+  if (interfaces.length === 0) {
+    throw new Error('Agent card offers no compatible JSON-RPC or REST interface');
+  }
+  return { ...card, supportedInterfaces: interfaces };
 }

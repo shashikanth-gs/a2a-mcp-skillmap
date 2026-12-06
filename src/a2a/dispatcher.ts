@@ -1,32 +1,23 @@
-/**
- * Default A2A dispatcher backed by `@a2a-js/sdk`'s `A2AClient`. Translates
- * MCP tool invocations into A2A `message/send` requests and normalizes the
- * response into an {@link A2ADispatchResponse}.
- *
- * The dispatcher is transport-agnostic — it speaks JSON-RPC via the SDK.
- *
- * ### Card URL resolution
- *
- * The upstream SDK's `A2AClient.fromCardUrl()` expects the *full* card URL,
- * not the base URL. The bridge may be configured with either — and different
- * A2A deployments publish the card under different well-known paths. We
- * delegate to `resolveCardUrl()`, which probes `.well-known/agent-card.json`
- * then `.well-known/agent.json` (or accepts an explicit card URL as-is).
- *
- * @module a2a/dispatcher
- */
-
 import { randomUUID } from 'node:crypto';
-import { A2AClient } from '@a2a-js/sdk/client';
-import type { AgentCard, Part } from '@a2a-js/sdk';
+import { Role, type AgentCard, type Part } from '@a2a-js/sdk';
+import {
+  ClientFactory,
+  JsonRpcTransportFactory,
+  RestTransportFactory,
+  type Client,
+} from '@a2a-js/sdk/client';
+import { isJsonRpcError } from '@a2a-js/sdk/errors';
 import type {
   A2ADispatcher,
   A2ADispatchResponse,
   TaskRequest,
 } from '../core/invocation-runtime.js';
-import type { AgentAuthProvider, AgentConfig, AgentConnectionPolicy } from '../types/index.js';
-import { parseAgentUrl, resolveCardUrl } from './card-url.js';
-import { createAgentFetch, validateAgentEndpoint } from './agent-fetch.js';
+import type {
+  AgentAuthProvider,
+  AgentConfig,
+  AgentConnectionPolicy,
+  ResolvedAgent,
+} from '../types/index.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import {
   currentInboundTrace,
@@ -34,77 +25,65 @@ import {
   sanitizePropagatedMetadata,
 } from '../core/trace-context.js';
 import { startClientSpan } from '../core/telemetry.js';
+import { defaultAgentCardFetcher, prepareAgentCard } from './agent-resolver.js';
+import { createAgentFetch } from './agent-fetch.js';
+import { normalizeRemoteResult, normalizeRemoteTask } from './task-response.js';
 
-import { normalizeRemoteTask } from './task-response.js';
-
-// ---------------------------------------------------------------------------
-// Client cache
-// ---------------------------------------------------------------------------
-
-/** What the bridge tells a sub-agent about the call it is serving. */
 export interface DispatcherPropagation {
-  /**
-   * Forward the caller's trace context (from MCP `_meta.traceparent` or the HTTP
-   * `traceparent` header) to the sub-agent as an HTTP `traceparent` header and
-   * message metadata. Default: true.
-   */
+  /** Forward the caller's W3C trace context. Defaults to true. */
   forwardTraceContext?: boolean;
-  /** Id of the calling agent, sent as `metadata.parent_agent_id`. */
+  /** Calling agent ID, sent as message metadata. */
   parentAgentId?: string;
-  /** Static caller metadata, sent as `metadata.propagated_metadata` (bounded and redacted). */
+  /** Bounded, redacted caller metadata. */
   propagatedMetadata?: Record<string, unknown>;
 }
 
 interface DispatcherOptions {
   agents?: AgentConfig[];
   logger?: Logger;
-  /** Trace-context forwarding and caller attribution. */
   propagation?: DispatcherPropagation;
-  /** Optional cache of pre-built A2AClient instances keyed by agent URL. */
-  clientFactory?: (agentUrl: string, auth?: AgentAuthProvider) => Promise<A2AClient> | A2AClient;
+  clientFactory?: (url: string, auth?: AgentAuthProvider) => Promise<Client> | Client;
 }
 
 export class DefaultA2ADispatcher implements A2ADispatcher {
-  private readonly cache = new Map<string, Promise<A2AClient>>();
-  private readonly clientFactory: (
-    agentUrl: string,
-    auth?: AgentAuthProvider,
-  ) => Promise<A2AClient> | A2AClient;
-
+  private readonly cache = new Map<string, Promise<Client>>();
+  private readonly cards = new Map<string, AgentCard>();
+  private readonly agents: Map<string, AgentConfig>;
+  private readonly clientFactory: NonNullable<DispatcherOptions['clientFactory']>;
   private readonly propagation: DispatcherPropagation;
   private readonly log: Logger;
 
   constructor(options: DispatcherOptions = {}) {
-    const agents = new Map(options.agents?.map((agent) => [agent.url, agent]));
-    this.clientFactory = options.clientFactory ?? ((url, auth) => defaultClientFactory(url, auth, agents.get(url)));
+    this.agents = new Map(options.agents?.map((agent) => [agent.url, agent]));
+    this.clientFactory =
+      options.clientFactory ??
+      ((url, auth) => createClient(url, auth, this.agents.get(url), this.cards.get(url)));
     this.propagation = options.propagation ?? {};
-    this.log = options.logger ?? createLogger();
+    this.log = options.logger ?? createLogger({ destination: process.stderr });
+  }
+
+  updateAgent(agent: ResolvedAgent): void {
+    if (!agent.a2aCard || this.cards.get(agent.url) === agent.a2aCard) return;
+    this.cards.set(agent.url, agent.a2aCard);
+    this.cache.delete(agent.url);
   }
 
   async dispatch(params: Parameters<A2ADispatcher['dispatch']>[0]): Promise<A2ADispatchResponse> {
     params.signal?.throwIfAborted();
     const client = await this.getClient(params.agentUrl, params.auth);
-
-    const messageId = randomUUID();
-    // Fallback skill / text-only skill: send a plain-text part.
-    // Use the `message` field if present; otherwise JSON-serialize all args.
-    // Normal skill: send a data part carrying skillId + args.
-    const parts = this.buildParts(params);
     this.log.debug(
       { correlationId: params.correlationId, skillId: params.skillId },
       'Sending A2A message',
     );
-    // Trace context: join the caller's trace (or the bridge's own client span).
     const forward = this.propagation.forwardTraceContext !== false;
-    const clientSpan = await startClientSpan(forward ? currentInboundTrace() : undefined, {
-      'a2a.method.name': 'message/send',
-      'a2a.agent.url': params.agentUrl,
+    const span = await startClientSpan(forward ? currentInboundTrace() : undefined, {
+      'a2a.method.name': 'SendMessage',
       'a2a.skill.id': params.skillId,
       'a2a.bridge.correlation_id': params.correlationId,
     });
-    const carrier = forward ? clientSpan.carrier : undefined;
+    const carrier = forward ? span.carrier : undefined;
     const propagated = sanitizePropagatedMetadata(this.propagation.propagatedMetadata);
-    const metadata: Record<string, unknown> = {
+    const metadata = {
       ...(carrier ? { traceparent: carrier.traceparent } : {}),
       ...(carrier?.tracestate ? { tracestate: carrier.tracestate } : {}),
       ...(this.propagation.parentAgentId
@@ -113,152 +92,126 @@ export class DefaultA2ADispatcher implements A2ADispatcher {
       ...(propagated ? { propagated_metadata: propagated } : {}),
     };
 
-    let response: Awaited<ReturnType<A2AClient['sendMessage']>>;
     try {
-      response = await runWithOutboundTrace(carrier, () =>
-        client.sendMessage({
-          message: {
-            kind: 'message',
-            messageId,
-            role: 'user',
-            parts,
-            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
-            ...(params.contextId ? { contextId: params.contextId } : {}),
-            ...(params.a2aTaskId ? { taskId: params.a2aTaskId } : {}),
+      const result = await runWithOutboundTrace(carrier, () =>
+        client.sendMessage(
+          {
+            tenant: '',
+            message: {
+              messageId: randomUUID(),
+              role: Role.ROLE_USER,
+              parts: buildParts(params),
+              metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+              contextId: params.contextId ?? '',
+              taskId: params.a2aTaskId ?? '',
+              extensions: [],
+              referenceTaskIds: [],
+            },
+            configuration: undefined,
+            metadata: undefined,
           },
-        }),
+          { signal: params.signal },
+        ),
       );
-    } catch (err) {
-      clientSpan.end(err);
-      throw err;
-    }
-    clientSpan.end(
-      'error' in response && response.error
-        ? new Error(response.error.message ?? 'A2A error')
-        : undefined,
-    );
-
-    // SendMessageResponse is either { result: Message | Task } or { error: JSONRPCError }
-    if ('error' in response && response.error) {
-      this.log.warn(
-        { correlationId: params.correlationId, code: response.error.code },
-        'A2A message returned an error',
-      );
+      span.end();
+      return normalizeRemoteResult(result);
+    } catch (error) {
+      span.end(error);
+      const code = isJsonRpcError(error) ? String(error.envelopeCode) : 'A2A_PROTOCOL_ERROR';
+      this.log.warn({ correlationId: params.correlationId, code }, 'A2A message failed');
       return {
         kind: 'error',
-        code: String(response.error.code),
-        message: response.error.message ?? 'A2A error',
+        code,
+        message: error instanceof Error ? error.message : 'A2A message failed',
       };
     }
-    if (!('result' in response) || !response.result) {
-      return { kind: 'error', code: 'A2A_EMPTY_RESPONSE', message: 'empty response' };
-    }
-    const result = response.result;
-    if (result.kind === 'task') return normalizeRemoteTask(result);
-
-    // Message: immediate reply treated as a fast-path final artifact.
-    if (result.kind === 'message') {
-      return {
-        kind: 'final',
-        contextId: result.contextId,
-        a2aTaskId: result.taskId,
-        artifacts: [
-          {
-            type: 'application/json',
-            data: result,
-          },
-        ],
-      };
-    }
-
-    return { kind: 'error', code: 'A2A_UNKNOWN_RESULT', message: 'unknown result kind' };
   }
-
-  // -------------------------------------------------------------------------
-  // Task re-query (tasks/get)
-  // -------------------------------------------------------------------------
 
   async getTask(params: TaskRequest): Promise<A2ADispatchResponse> {
     try {
       const client = await this.getClient(params.agentUrl, params.auth);
-      const response = await client.getTask({ id: params.a2aTaskId });
-      if ('error' in response && response.error) {
-        return { kind: 'error', code: 'A2A_GET_TASK_FAILED', message: response.error.message };
-      }
-      if (!('result' in response) || !response.result) {
-        return { kind: 'error', code: 'A2A_EMPTY_RESPONSE', message: 'empty tasks/get response' };
-      }
-      return normalizeRemoteTask(response.result);
-    } catch (err) {
+      return normalizeRemoteTask(
+        await client.getTask({ id: params.a2aTaskId, tenant: '' }, { signal: params.signal }),
+      );
+    } catch (error) {
       this.log.warn({ correlationId: params.correlationId }, 'A2A task lookup failed');
       return {
         kind: 'error',
         code: 'A2A_GET_TASK_FAILED',
-        message: err instanceof Error ? err.message : String(err),
+        message: error instanceof Error ? error.message : 'A2A task lookup failed',
       };
     }
   }
 
   async cancelTask(params: TaskRequest): Promise<A2ADispatchResponse> {
-    const client = await this.getClient(params.agentUrl, params.auth);
-    const response = await client.cancelTask({ id: params.a2aTaskId });
-    if ('result' in response && response.result) return normalizeRemoteTask(response.result);
-    // If the task completed between the cancel request and its execution, report its actual state.
-    const actual = await this.getTask(params);
-    if (actual.kind !== 'task-handle' && actual.a2aTaskId) return actual;
-    return {
-      kind: 'error',
-      code: 'A2A_CANCEL_TASK_FAILED',
-      message:
-        'error' in response && response.error
-          ? response.error.message
-          : 'A2A task cancellation failed',
-    };
+    try {
+      const client = await this.getClient(params.agentUrl, params.auth);
+      return normalizeRemoteTask(
+        await client.cancelTask(
+          { id: params.a2aTaskId, tenant: '', metadata: undefined },
+          { signal: params.signal },
+        ),
+      );
+    } catch (error) {
+      // A terminal response is authoritative if the task finished while cancellation was in flight.
+      const actual = await this.getTask(params);
+      if (actual.kind !== 'task-handle' && actual.a2aTaskId) return actual;
+      return {
+        kind: 'error',
+        code: 'A2A_CANCEL_TASK_FAILED',
+        message: error instanceof Error ? error.message : 'A2A task cancellation failed',
+      };
+    }
   }
 
-  private buildParts(params: Parameters<A2ADispatcher['dispatch']>[0]): Part[] {
-    if (params.reply) {
-      if ('message' in params.reply) return [{ kind: 'text', text: params.reply.message }];
-      return [{ kind: 'data', data: params.reply }];
-    }
-    if (params.fallback) {
-      return [
-        {
-          kind: 'text',
-          text:
-            typeof params.args['message'] === 'string'
-              ? params.args['message']
-              : JSON.stringify(params.args),
-        },
-      ];
-    }
-    return [{ kind: 'data', data: { skillId: params.skillId, args: params.args } }];
-  }
-
-  private async getClient(agentUrl: string, auth?: AgentAuthProvider): Promise<A2AClient> {
-    let existing = this.cache.get(agentUrl);
-    if (!existing) {
-      existing = Promise.resolve(this.clientFactory(agentUrl, auth));
-      this.cache.set(agentUrl, existing);
-    }
-    return existing;
+  private getClient(url: string, auth?: AgentAuthProvider): Promise<Client> {
+    const cached = this.cache.get(url);
+    if (cached) return cached;
+    const created = Promise.resolve().then(() => this.clientFactory(url, auth));
+    this.cache.set(url, created);
+    void created.catch(() => {
+      if (this.cache.get(url) === created) this.cache.delete(url);
+    });
+    return created;
   }
 }
 
-async function defaultClientFactory(
+function buildParts(params: Parameters<A2ADispatcher['dispatch']>[0]): Part[] {
+  const part = (content: Part['content']): Part => ({
+    content,
+    metadata: undefined,
+    filename: '',
+    mediaType: '',
+  });
+  const text = (value: string) => part({ $case: 'text', value });
+  const data = (value: Record<string, unknown>) => part({ $case: 'data', value });
+  if (params.reply)
+    return ['message' in params.reply ? text(params.reply.message) : data(params.reply)];
+  if (params.fallback) {
+    const message = params.args['message'];
+    return [text(typeof message === 'string' ? message : JSON.stringify(params.args))];
+  }
+  return [data({ skillId: params.skillId, args: params.args })];
+}
+
+async function createClient(
   agentUrl: string,
   auth?: AgentAuthProvider,
   policy?: AgentConnectionPolicy,
-): Promise<A2AClient> {
-  const cardFetch = createAgentFetch(agentUrl, { auth, policy, kind: 'card' });
-  const { cardText, cardUrl } = await resolveCardUrl(agentUrl, cardFetch);
-  let agentCard: AgentCard;
-  try {
-    agentCard = JSON.parse(cardText) as AgentCard;
-  } catch {
-    throw new Error('Invalid agent card JSON');
+  card?: AgentCard,
+): Promise<Client> {
+  if (!card) {
+    const { raw, cardUrl } = await defaultAgentCardFetcher(agentUrl, auth, policy);
+    card = prepareAgentCard(raw, agentUrl, cardUrl, policy);
   }
-  agentCard.url = validateAgentEndpoint(agentUrl, parseAgentUrl(agentCard.url, cardUrl).href, policy).href;
   const fetchImpl = createAgentFetch(agentUrl, { auth, policy, kind: 'request' });
-  return new A2AClient(agentCard, { fetchImpl });
+  const legacyCompat = { enabled: true };
+  return new ClientFactory({
+    transports: [
+      new JsonRpcTransportFactory({ fetchImpl, legacyCompat }),
+      new RestTransportFactory({ fetchImpl, legacyCompat }),
+    ],
+    preferredTransports:
+      policy?.transport === 'rest' ? ['HTTP+JSON', 'JSONRPC'] : ['JSONRPC', 'HTTP+JSON'],
+  }).createFromAgentCard(card);
 }
