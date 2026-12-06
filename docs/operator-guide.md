@@ -15,6 +15,8 @@ Stdio has the lowest overhead and is the right choice for single-user tooling. H
 
 Only applies when `transport=http`. Configure via `http.inboundAuth`:
 
+The HTTP listener defaults to `127.0.0.1`. Set `http.host` or `--host` to change the bind address. A non-loopback bind requires bearer or API-key authentication. Set `http.allowedHosts` to the exact public Host authorities (including any port) used by your clients or reverse proxy. Browser clients on other origins need their exact origin in `http.allowedOrigins`. Keep the listener on loopback behind a local proxy when possible.
+
 ```json
 "http": {
   "port": 3000,

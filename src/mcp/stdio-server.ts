@@ -10,6 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { BridgeEngine } from '../core/engine.js';
 import { registerBridgeTools } from './register-tools.js';
+import { defaultServerInfo } from './server-info.js';
 
 export interface StdioAdapterInfo {
   name: string;
@@ -30,9 +31,7 @@ export function createStdioAdapter(
   engine: BridgeEngine,
   options: StdioAdapterOptions = {},
 ): StdioAdapter {
-  const server = new McpServer(
-    options.info ?? { name: 'a2a-mcp-skillmap', version: '0.1.0' },
-  );
+  const server = new McpServer(options.info ?? defaultServerInfo);
   registerBridgeTools(server, engine);
   const transport = new StdioServerTransport();
 
