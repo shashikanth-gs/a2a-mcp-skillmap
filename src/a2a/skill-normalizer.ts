@@ -134,7 +134,7 @@ export function jsonSchemaToZod(
     case 'number':
       return z.number();
     case 'integer':
-      return z.number().int();
+      return z.number().refine(Number.isInteger, 'Expected an integer').meta({ type: 'integer' });
     case 'boolean':
       return z.boolean();
     case 'null':

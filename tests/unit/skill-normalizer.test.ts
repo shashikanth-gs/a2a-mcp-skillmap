@@ -9,6 +9,12 @@ import {
 const AGENT = { agentUrl: 'https://a.com', agentId: 'agent' };
 
 describe('jsonSchemaToZod — supported constructs', () => {
+  it('preserves the range accepted by a JSON Schema integer and advertises its type', () => {
+    const schema = jsonSchemaToZod({ type: 'integer' }, 'skill');
+    expect(schema.safeParse(2 ** 53).success).toBe(true);
+    expect(schema.safeParse(1.5).success).toBe(false);
+  });
+
   it('accepts a simple object with required + optional properties', () => {
     const zod = jsonSchemaToZod(
       {
