@@ -19,8 +19,10 @@ The latest minor release of the current major line receives security fixes. Olde
 
 | Version | Supported |
 |---|---|
-| 0.1.x | ✓ |
+| 0.2.x | ✓ |
 
 ## Scope + design
+
+The HTTP listener binds to loopback by default and checks the request's Host and any supplied Origin. A non-loopback listener requires inbound authentication. Deploy it behind TLS when traffic crosses the local machine boundary.
 
 See [`docs/security.md`](docs/security.md) for the threat model, secret-handling rules, authentication scope, and input-validation guarantees.

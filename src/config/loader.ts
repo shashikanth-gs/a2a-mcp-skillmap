@@ -36,6 +36,9 @@ export interface RawConfig {
   transport?: string;
   http?: {
     port?: number;
+    host?: string;
+    allowedHosts?: string[];
+    allowedOrigins?: string[];
     inboundAuth?: { mode?: string; token?: string; headerName?: string };
   };
   responseMode?: string;
@@ -146,6 +149,9 @@ function configFromEnv(env: Record<string, string | undefined>): Partial<RawConf
   }
 
   // HTTP port
+  if (env['A2A_MCP_HOST']) {
+    raw.http = { ...raw.http, host: env['A2A_MCP_HOST'] };
+  }
   if (env['A2A_MCP_PORT']) {
     const port = Number(env['A2A_MCP_PORT']);
     if (!Number.isNaN(port)) {
@@ -256,11 +262,10 @@ function mergeRaw(low: Partial<RawConfig>, high: Partial<RawConfig>): Partial<Ra
 
   // Nested: http (with deeper inboundAuth)
   if (high.http !== undefined) {
-    const mergedHttp = { ...result.http };
-    if (high.http.port !== undefined) mergedHttp.port = high.http.port;
+    const mergedHttp = { ...result.http, ...high.http };
     if (high.http.inboundAuth !== undefined) {
       mergedHttp.inboundAuth = {
-        ...mergedHttp.inboundAuth,
+        ...result.http?.inboundAuth,
         ...high.http.inboundAuth,
       };
     }

@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { createHttpAdapter } from '../../src/mcp/http-server.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
@@ -95,9 +96,39 @@ describe('createHttpAdapter', () => {
     });
     await bridge.start();
     const adapter = createHttpAdapter(bridge.engine, { port: 0 });
+    expect(() =>
+      createHttpAdapter(bridge.engine, { port: 0, host: '0.0.0.0' }),
+    ).toThrow('requires inbound authentication');
     await adapter.start();
     try {
-      expect(adapter.actualPort).toBeGreaterThan(0);
+      const origin = `http://127.0.0.1:${adapter.actualPort}`;
+      const response = await fetch(`${origin}/mcp`, {
+        method: 'POST',
+        headers: {
+          origin,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test-client', version: '1.0.0' },
+          },
+        }),
+      });
+      expect(response.status).toBe(200);
+      const serverInfo = JSON.parse(
+        readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+      ) as { name: string; version: string };
+      const payload = (await response.text()).split('\n').find((line) => line.startsWith('data: '));
+      expect(JSON.parse(payload!.slice(6)).result.serverInfo).toEqual({
+        name: serverInfo.name,
+        version: serverInfo.version,
+      });
     } finally {
       await adapter.stop();
       await bridge.stop();
