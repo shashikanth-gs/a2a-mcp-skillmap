@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Upgrade Zod to 4.6.7 while preserving bridge configuration defaults and validation.
 - Upgrade the MCP SDK to 1.32.2 and update transitive dependencies in the lockfile.
 
 ### Added
