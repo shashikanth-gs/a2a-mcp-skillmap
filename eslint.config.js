@@ -28,4 +28,10 @@ export default tseslint.config(
       '@typescript-eslint/no-empty-interface': 'off',
     },
   },
+  {
+    files: ['tests/e2e/fixture/*.mjs'],
+    languageOptions: {
+      parserOptions: { project: false },
+    },
+  },
 );

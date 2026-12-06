@@ -1,0 +1,7 @@
+{
+  "name": "skillmap-wrapper-e2e-fixture",
+  "private": true,
+  "devDependencies": {
+    "@a2a-wrapper/core": "^3.1.0"
+  }
+}
