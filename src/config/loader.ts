@@ -41,6 +41,7 @@ export interface RawConfig {
     host?: string;
     allowedHosts?: string[];
     allowedOrigins?: string[];
+    stateful?: boolean;
     inboundAuth?: { mode?: string; token?: string; headerName?: string };
   };
   responseMode?: string;

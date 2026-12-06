@@ -182,6 +182,7 @@ export async function runCli(
       host: config.http?.host,
       allowedHosts: config.http?.allowedHosts,
       allowedOrigins: config.http?.allowedOrigins,
+      stateful: config.http?.stateful,
       ...(inbound !== undefined ? { inboundAuth: inbound } : {}),
     });
     try {

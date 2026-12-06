@@ -8,6 +8,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { createHttpAdapter } from '../../src/mcp/http-server.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
@@ -47,6 +49,32 @@ class Stub implements A2ADispatcher {
 }
 
 describe('createHttpAdapter', () => {
+  it('keeps an initialized stateful connection across MCP requests', async () => {
+    const bridge = createBridge(CONFIG, {
+      dispatcher: new Stub(),
+      agentResolver: new AgentResolver({ fetcher: async () => CARD }),
+    });
+    await bridge.start();
+    const adapter = createHttpAdapter(bridge.engine, { port: 0, stateful: true });
+    await adapter.start();
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${adapter.actualPort}/mcp`),
+    );
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    try {
+      await client.connect(transport);
+      expect(transport.sessionId).toBeTruthy();
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toContain('agent-a__echo');
+      await transport.terminateSession();
+      expect(transport.sessionId).toBeUndefined();
+    } finally {
+      await client.close();
+      await adapter.stop();
+      await bridge.stop();
+    }
+  });
+
   it('starts on an ephemeral port and rejects unauthenticated requests when inbound auth is configured', async () => {
     const bridge = createBridge(CONFIG, {
       dispatcher: new Stub(),
