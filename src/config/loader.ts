@@ -325,11 +325,17 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   return clone;
 }
 
+/**
+ * Substitute `${NAME}` and `${NAME:-fallback}` in every string of a config
+ * file. `$${` is the escape for a literal `${`, for values (a token, for
+ * example) that contain those characters themselves.
+ */
 function resolveConfigEnv(input: unknown, env: Record<string, string | undefined>): unknown {
   if (typeof input === 'string') {
     return input.replace(
-      /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
-      (_match, name: string, fallback?: string) => {
+      /\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
+      (match, name: string | undefined, fallback?: string) => {
+        if (name === undefined) return match.slice(1);
         const value = Object.hasOwn(env, name) ? env[name] : undefined;
         if (fallback !== undefined) return value || fallback;
         if (value !== undefined) return value;
