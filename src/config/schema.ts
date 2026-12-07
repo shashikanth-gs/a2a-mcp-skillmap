@@ -137,10 +137,11 @@ export const BridgeConfigSchema = z.object({
     .prefault({}),
 
   /**
-   * Trace-context forwarding and caller attribution for delegated A2A calls.
-   * The caller's `traceparent` (MCP `_meta` or HTTP header) is forwarded so the
-   * sub-agent's trace joins the caller's; `parentAgentId` and
-   * `propagatedMetadata` let the sub-agent attribute its events to the caller.
+   * Trace context and optional caller metadata for outgoing A2A requests.
+   * The caller's W3C `traceparent` / `tracestate` (MCP `_meta` or HTTP header)
+   * is forwarded in the W3C HTTP headers. `parentAgentId` and
+   * `propagatedMetadata`, when set, are sent as the A2A `Message.metadata`
+   * entries `parent_agent_id` and `propagated_metadata`.
    */
   propagation: z
     .object({

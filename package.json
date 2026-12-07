@@ -1,7 +1,7 @@
 {
   "name": "a2a-mcp-skillmap",
   "version": "1.0.0",
-  "description": "Turn any A2A agent into an MCP tool server. Dynamic skill discovery, multimodal output, stdio + HTTP transports. Zero glue code.",
+  "description": "MCP server that turns each skill of any A2A agent into an MCP tool. A2A 1.0 and 0.3 over JSON-RPC and REST, stdio and Streamable HTTP, tasks, progress, cancel and sessions.",
   "type": "module",
   "bin": {
     "a2a-mcp-skillmap": "./dist/cli/index.js"

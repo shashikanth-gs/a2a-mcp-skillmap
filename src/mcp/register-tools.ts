@@ -68,8 +68,8 @@ export function registerBridgeTools(
       async (args: unknown, extra?: ToolExtra) => {
         const record =
           typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
-        // The caller's trace context: MCP `_meta.traceparent` (Copilot, any
-        // transport) or the HTTP `traceparent` header (Claude Code, HTTP only).
+        // The caller's W3C trace context: MCP `_meta.traceparent` (any transport)
+        // or the HTTP `traceparent` header (Streamable HTTP).
         const trace = extractTraceContext({
           meta: extra?._meta as Record<string, unknown> | undefined,
           headers: extra?.requestInfo?.headers,

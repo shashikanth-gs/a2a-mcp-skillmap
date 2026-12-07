@@ -117,3 +117,21 @@ describe('normalizeSkills', () => {
     expect(rejected[0]!.error.code).toBe('SCHEMA_UNSUPPORTED');
   });
 });
+
+describe('buildInputSchema for a schema that is not an object', () => {
+  it('takes the value under args, so the tool arguments stay an object', async () => {
+    const { buildInputSchema } = await import('../../src/a2a/skill-normalizer.js');
+    const schema = buildInputSchema({
+      id: 's',
+      name: 'S',
+      description: '',
+      tags: [],
+      inputSchema: { type: 'string' },
+      agentUrl: 'https://a.example',
+      agentId: 'a',
+    });
+    expect(schema.safeParse({ args: 'hello', sessionId: 'ctx' }).success).toBe(true);
+    expect(schema.safeParse({ args: 5 }).success).toBe(false);
+    expect(schema.safeParse('hello').success).toBe(false);
+  });
+});

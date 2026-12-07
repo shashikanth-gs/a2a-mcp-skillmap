@@ -215,7 +215,13 @@ export class AgentResolver {
       defaultOutputModes: card.defaultOutputModes,
     };
 
-    const { accepted } = normalizeSkills(card.skills as A2AInputSkill[], agentMeta);
+    const { accepted, rejected } = normalizeSkills(card.skills as A2AInputSkill[], agentMeta);
+    for (const { skill, error } of rejected) {
+      this.logger?.warn(
+        { agentUrl, skillId: skill.id, reason: error.message },
+        'Ignoring a skill whose input schema is not supported',
+      );
+    }
 
     const agent: ResolvedAgent = {
       url: agentUrl,

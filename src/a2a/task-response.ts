@@ -119,7 +119,7 @@ export function normalizeRemoteTask(task: Task): A2ADispatchResponse {
         kind: 'error',
         ...identity,
         code: 'A2A_TASK_CANCELLED',
-        message: statusMessage ?? 'Task was cancelled by the agent',
+        message: statusMessage ?? 'Task was cancelled',
       };
     case TaskState.TASK_STATE_INPUT_REQUIRED:
     case TaskState.TASK_STATE_AUTH_REQUIRED:

@@ -267,10 +267,12 @@ export class InvocationRuntime {
           error: {
             code: 'SESSION_TASK_RUNNING',
             message:
-              `A previous task "${running.taskId}" on this session is still running ` +
-              `(${elapsedSec}s elapsed). ` +
-              `Wait for it to complete, or cancel it with the task_cancel tool ` +
-              `using taskId "${running.taskId}".`,
+              `A previous task "${running.taskId}" on this session is not finished ` +
+              `(state ${running.state}, ${elapsedSec}s elapsed). ` +
+              (running.state === 'input-required'
+                ? 'Answer it with the task_reply tool, '
+                : 'Wait for it to complete, ') +
+              `or cancel it with the task_cancel tool using taskId "${running.taskId}".`,
             correlationId: context.correlationId,
             details: {
               sessionId,

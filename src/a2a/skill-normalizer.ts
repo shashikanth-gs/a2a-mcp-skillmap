@@ -268,9 +268,10 @@ export function buildInputSchema(skill: ResolvedSkill): ZodType {
     });
   }
   const base = jsonSchemaToZod(skill.inputSchema, skill.id, '$.inputSchema');
-  // Wrap object schemas to include sessionId; non-object schemas pass through.
+  // MCP tool arguments are always an object. A skill whose schema is not an
+  // object takes its value under `args`.
   if (base instanceof z.ZodObject) {
     return base.extend(sessionField);
   }
-  return base;
+  return z.object({ args: base, ...sessionField });
 }
