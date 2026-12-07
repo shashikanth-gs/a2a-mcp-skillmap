@@ -20,8 +20,10 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 - **HTTP defaults.** The listener binds `127.0.0.1`. Any other bind address requires inbound authentication. `Host` and `Origin` are validated.
 - **Card endpoint policy.** An agent-card interface on another origin than the configured URL is used only when its host is in `allowedHosts`. Agent URLs with user information are rejected.
 - **Trace context travels only in the W3C HTTP headers** `traceparent` and `tracestate` of the A2A request. Pre-release builds of 1.0 also copied it into the A2A message metadata.
-- **Waiting tasks and replies.** `taskState` can be `input-required` or `auth-required`, results can carry `waiting = { message, parts, messageId }`, and `task_reply` takes `{ taskId, message?, data? }`. The details are stated in one place: [When an agent asks for input](docs/task-workflow.md#when-an-agent-asks-for-input).
+- **Requests for input.** `taskState` can be `input-required` or `auth-required`. An `input-required` result is an ordinary result that quotes the agent's question as untrusted content and carries `agent`, a single-use `requestId` and `waiting = { message, parts, messageId, timestamp }`. `task_reply` takes `{ taskId, requestId, message?, data? }`; `requestId` is required. Before sending, the bridge confirms with the agent that the task still waits on that question. Error codes: `TASK_REQUEST_STALE`, `TASK_REQUEST_ALREADY_ANSWERED`, `TASK_NOT_WAITING_FOR_INPUT`, `TASK_AUTH_REQUIRED`, `TASK_STATE_UNCONFIRMED`, `TASK_REPLY_REJECTED`, `TASK_REPLY_DELIVERY_UNKNOWN`. See [When an agent asks for input](docs/task-workflow.md#when-an-agent-asks-for-input).
+- **Elicitation is opt-in.** A request for input is returned as the tool result unless `approvals` is set to `elicit`.
 - **Programmatic API.** `@a2a-js/sdk` 1.3.0 (was 0.3.13), `@modelcontextprotocol/sdk` 1.32.2 and Zod 4. A custom `clientFactory` returns the SDK 1.x `Client`; `TaskState` has two more values; the `A2ADispatcher` interface gained `cancelTask`, `signal`, `onAcknowledged` and `onProgress`.
+- **Removed exports:** `Telemetry`, `TelemetryEvent`, `TelemetryListener` and `withSpan`. Nothing in the bridge used them.
 - **No source maps in the package.**
 
 ### Added
@@ -33,7 +35,11 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 - Per-agent `headers`, `allowedHosts`, `blockPrivateNetworks`, `cardTimeoutMs` and `requestTimeoutMs`; `${NAME}` and `${NAME:-default}` in config files.
 - `cardRefreshMs` / `--card-refresh-ms`: conditional (ETag) refresh of agent cards. `tools/list_changed` for clients on stdio and stateful HTTP.
 - `http.stateful`: MCP sessions over Streamable HTTP, with `http.allowedHosts` and `http.allowedOrigins`.
-- The `task_reply` tool, and MCP elicitation for clients that declare it.
+- The `task_reply` tool. `approvals` / `--approvals` / `A2A_MCP_APPROVALS` (`tool-result` by default, or `elicit` for an MCP elicitation form with clients that declare the capability). The bridge never answers a request on its own.
+- Server `instructions` at `initialize` that tell the calling model how to treat a request for input: answer only when already authorised, otherwise ask its user or caller, or cancel.
+- `outputSchema` on the four task tools.
+- `$${` in a config file gives a literal `${`.
+- The CLI closes its transports and exits with code 0 on SIGINT and SIGTERM.
 - `maxTasks` / `--max-tasks`, `--task-retention-ms`, `--host`, `--require-all`.
 - Forwarding of the caller's W3C trace context; optional `propagation.parentAgentId` and `propagation.propagatedMetadata`; an OpenTelemetry client span per A2A message for programs that register a tracer.
 - Generated documentation: the configuration reference comes from the schema, and `npm run check:claims` checks wording, links and generated content.
@@ -54,9 +60,12 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 - Logs go to stderr only and honour the configured level. Prompts and tool arguments are not logged.
 - Both MCP transports report the installed package version.
 - Stateless Streamable HTTP serves consecutive requests, with one transport per request.
+- A skill with an input schema that is not an object can be called: the tool takes the value under `args`.
+- A skill that is left out because of its input schema is named in a warning.
 
 ### Security
 
+- Text from a remote agent in a request for input is quoted between markers and labelled as untrusted content.
 - Outbound credentials and custom headers are sent only to the configured origin. Redirects on A2A operations are refused; card redirects follow the endpoint policy.
 - Optional `blockPrivateNetworks` per agent, checked on the DNS answer used for the connection.
 - Per-agent timeouts on every card request and A2A request.
