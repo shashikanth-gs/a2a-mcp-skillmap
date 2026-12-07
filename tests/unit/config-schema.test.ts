@@ -27,6 +27,7 @@ const FULL_INPUT: BridgeConfig = {
   },
   responseMode: 'compact',
   fallbackTool: 'message',
+  approvals: 'tool-result',
   syncBudgetMs: 5000,
   taskRetentionMs: 7200000,
   retry: { maxAttempts: 5, initialDelayMs: 1000 },

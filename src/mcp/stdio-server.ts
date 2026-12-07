@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { BridgeEngine } from '../core/engine.js';
 import { registerBridgeTools } from './register-tools.js';
-import { defaultServerInfo } from './server-info.js';
+import { defaultServerInfo, serverInstructions } from './server-info.js';
 
 export interface StdioAdapterInfo {
   name: string;
@@ -19,6 +19,11 @@ export interface StdioAdapterInfo {
 
 export interface StdioAdapterOptions {
   info?: StdioAdapterInfo;
+  /**
+   * Ask the person at the client through MCP elicitation when an agent
+   * waits for input and the client supports it. Default: off.
+   */
+  elicitation?: boolean;
 }
 
 export interface StdioAdapter {
@@ -31,8 +36,10 @@ export function createStdioAdapter(
   engine: BridgeEngine,
   options: StdioAdapterOptions = {},
 ): StdioAdapter {
-  const server = new McpServer(options.info ?? defaultServerInfo);
-  registerBridgeTools(server, engine, { elicitation: true });
+  const server = new McpServer(options.info ?? defaultServerInfo, {
+    instructions: serverInstructions,
+  });
+  registerBridgeTools(server, engine, { elicitation: options.elicitation === true });
   const transport = new StdioServerTransport();
 
   return {

@@ -64,6 +64,7 @@ export function registerBridgeTools(
       {
         description: decl.description,
         inputSchema: toolInputShape(decl),
+        ...(decl.outputSchema ? { outputSchema: decl.outputSchema } : {}),
       },
       async (args: unknown, extra?: ToolExtra) => {
         const record =

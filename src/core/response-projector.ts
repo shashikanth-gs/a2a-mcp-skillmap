@@ -9,7 +9,7 @@
  *   - `content`: the answer as MCP content blocks, followed by one JSON text
  *     block with the session and task fields.
  *   - `structuredContent`: `{ status, text, sessionId?, taskId?, taskState?,
- *     a2aTaskId?, waiting?, artifacts?, metadata?, raw? }`. `text` is the
+ *     a2aTaskId?, agent?, requestId?, waiting?, artifacts?, metadata?, raw? }`. `text` is the
  *     answer; the mode only decides how much detail travels next to it.
  *
  * Modes:
@@ -322,7 +322,10 @@ function serializeStructured(result: CanonicalResult): Record<string, unknown> {
 }
 
 function taskMetadata(result: CanonicalResult): Record<string, unknown> {
-  const { taskId, taskState, sessionId, waiting, metadata } = result;
+  const { taskId, taskState, sessionId, waiting, metadata, agent } = result;
+  // `requestId` is the bridge's own id for the request; `waiting` is the
+  // agent's status message and nothing else.
+  const { requestId, ...message } = waiting ?? {};
   return {
     ...(taskId !== undefined ? { taskId } : {}),
     ...(taskState !== undefined ? { taskState } : {}),
@@ -330,7 +333,9 @@ function taskMetadata(result: CanonicalResult): Record<string, unknown> {
     ...(taskId !== undefined && metadata.a2aTaskId !== undefined
       ? { a2aTaskId: metadata.a2aTaskId }
       : {}),
-    ...(waiting !== undefined ? { waiting } : {}),
+    ...(waiting !== undefined && agent !== undefined ? { agent } : {}),
+    ...(requestId !== undefined ? { requestId } : {}),
+    ...(waiting !== undefined ? { waiting: message } : {}),
   };
 }
 

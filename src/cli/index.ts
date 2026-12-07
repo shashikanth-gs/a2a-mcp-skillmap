@@ -54,6 +54,12 @@ export function buildProgram(): Command {
         'message',
       ]),
     )
+    .addOption(
+      new Option(
+        '--approvals <mode>',
+        'How an agent request for input reaches a person: as the tool result, or through MCP elicitation when the client supports it',
+      ).choices(['tool-result', 'elicit']),
+    )
     .option('--config <path>', 'Path to JSON configuration file')
     .option('--require-all', 'Exit if any configured agent is unavailable')
     .option(
@@ -85,6 +91,7 @@ interface ParsedFlags {
   host?: string;
   responseMode?: string;
   fallbackTool?: string;
+  approvals?: string;
   syncBudgetMs?: number;
   taskRetentionMs?: number;
   maxTasks?: number;
@@ -104,6 +111,7 @@ function flagsToRawConfig(flags: ParsedFlags): Partial<RawConfig> {
   if (flags.host !== undefined) out.http = { ...out.http, host: flags.host };
   if (flags.responseMode !== undefined) out.responseMode = flags.responseMode;
   if (flags.fallbackTool !== undefined) out.fallbackTool = flags.fallbackTool;
+  if (flags.approvals !== undefined) out.approvals = flags.approvals;
   if (flags.syncBudgetMs !== undefined) out.syncBudgetMs = flags.syncBudgetMs;
   if (flags.taskRetentionMs !== undefined) out.taskRetentionMs = flags.taskRetentionMs;
   if (flags.maxTasks !== undefined) out.maxTasks = flags.maxTasks;
@@ -191,6 +199,7 @@ export async function runCli(
       allowedHosts: config.http?.allowedHosts,
       allowedOrigins: config.http?.allowedOrigins,
       stateful: config.http?.stateful,
+      elicitation: config.approvals === 'elicit',
       ...(inbound !== undefined ? { inboundAuth: inbound } : {}),
     });
     try {
@@ -211,7 +220,7 @@ export async function runCli(
   }
 
   // Default to stdio.
-  const stdio = createStdioAdapter(bridge.engine);
+  const stdio = createStdioAdapter(bridge.engine, { elicitation: config.approvals === 'elicit' });
   if (!overrides.skipStdioStart) {
     await stdio.start();
   }

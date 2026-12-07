@@ -66,12 +66,26 @@ export function statusText(message?: Message): string | undefined {
  * message of an `input-required` or `auth-required` task. The bridge passes
  * the text and the parts through and does not interpret them.
  */
-function waitingRequest(message: Message | undefined, text: string | undefined): WaitingRequest {
+function waitingRequest(
+  message: Message | undefined,
+  text: string | undefined,
+  timestamp: string | undefined,
+): WaitingRequest {
   return {
     ...(text !== undefined ? { message: text } : {}),
     ...(message?.parts ? { parts: message.parts.flatMap(normalizePart) } : {}),
     ...(message?.messageId ? { messageId: message.messageId } : {}),
+    ...(timestamp ? { timestamp } : {}),
   };
+}
+
+/** Identity of a waiting request on the wire: the status message and its time. */
+export function requestSignature(waiting: WaitingRequest | undefined): string {
+  return JSON.stringify([
+    waiting?.messageId ?? '',
+    waiting?.timestamp ?? '',
+    waiting?.message ?? '',
+  ]);
 }
 
 /**
@@ -128,7 +142,7 @@ export function normalizeRemoteTask(task: Task): A2ADispatchResponse {
         ...identity,
         statusMessage,
         state: state === TaskState.TASK_STATE_INPUT_REQUIRED ? 'input-required' : 'auth-required',
-        waiting: waitingRequest(message, statusMessage),
+        waiting: waitingRequest(message, statusMessage, task.status?.timestamp),
       };
     default:
       return { kind: 'task-handle', ...identity, statusMessage };

@@ -54,6 +54,8 @@ export interface CanonicalResult {
   taskState?: TaskState; // present only on long-path
   sessionId?: string; // stable context ID across multi-turn interactions
   waiting?: WaitingRequest;
+  /** Name of the agent that owns the task (its tool prefix). */
+  agent?: string;
   artifacts: Artifact[];
   metadata: ResultMetadata;
 }
@@ -97,6 +99,13 @@ export interface WaitingRequest {
   parts?: unknown[];
   /** `messageId` of the status message. */
   messageId?: string;
+  /** `timestamp` of the task status that carries the message. */
+  timestamp?: string;
+  /**
+   * Bridge-issued, opaque, single-use id of this request. `task_reply` must
+   * name it, so an answer can only go to the question it was written for.
+   */
+  requestId?: string;
 }
 
 /** Lifecycle state of a long-running invocation. */
@@ -142,6 +151,8 @@ export interface ToolDeclaration {
   name: string;
   description: string;
   inputSchema: ZodType;
+  /** MCP `outputSchema` for `structuredContent`, as a Zod object shape. */
+  outputSchema?: Record<string, ZodType>;
   metadata: ToolSource;
 }
 

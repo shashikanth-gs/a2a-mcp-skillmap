@@ -36,6 +36,7 @@ export interface RawConfig {
   }>;
   requireAllAgents?: boolean;
   cardRefreshMs?: number;
+  approvals?: string;
   transport?: string;
   http?: {
     port?: number;
@@ -123,6 +124,10 @@ function configFromEnv(env: Record<string, string | undefined>): Partial<RawConf
 
   if (env['A2A_MCP_FALLBACK_TOOL']) {
     raw.fallbackTool = env['A2A_MCP_FALLBACK_TOOL'];
+  }
+
+  if (env['A2A_MCP_APPROVALS']) {
+    raw.approvals = env['A2A_MCP_APPROVALS'];
   }
 
   if (env['A2A_MCP_SYNC_BUDGET_MS']) {
@@ -246,6 +251,7 @@ function mergeRaw(low: Partial<RawConfig>, high: Partial<RawConfig>): Partial<Ra
   if (high.transport !== undefined) result.transport = high.transport;
   if (high.responseMode !== undefined) result.responseMode = high.responseMode;
   if (high.fallbackTool !== undefined) result.fallbackTool = high.fallbackTool;
+  if (high.approvals !== undefined) result.approvals = high.approvals;
   if (high.syncBudgetMs !== undefined) result.syncBudgetMs = high.syncBudgetMs;
   if (high.maxTasks !== undefined) result.maxTasks = high.maxTasks;
   if (high.taskRetentionMs !== undefined) result.taskRetentionMs = high.taskRetentionMs;

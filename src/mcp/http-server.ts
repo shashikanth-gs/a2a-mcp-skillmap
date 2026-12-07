@@ -15,7 +15,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import type { BridgeEngine } from '../core/engine.js';
 import type { InboundAuthProvider } from '../types/index.js';
 import { registerBridgeTools } from './register-tools.js';
-import { defaultServerInfo } from './server-info.js';
+import { defaultServerInfo, serverInstructions } from './server-info.js';
 
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 const MAX_HTTP_SESSIONS = 256;
@@ -34,6 +34,11 @@ export interface HttpAdapterOptions {
   allowedHosts?: readonly string[];
   allowedOrigins?: readonly string[];
   stateful?: boolean;
+  /**
+   * Ask the person at the client through MCP elicitation when an agent
+   * waits for input. Needs `stateful`; default: off.
+   */
+  elicitation?: boolean;
   inboundAuth?: InboundAuthProvider;
   info?: { name: string; version: string };
 }
@@ -68,7 +73,7 @@ export function createHttpAdapter(engine: BridgeEngine, options: HttpAdapterOpti
   const allowedHosts = new Set(options.allowedHosts?.map((name) => name.toLowerCase()));
   const allowedOrigins = new Set(options.allowedOrigins);
   const info = options.info ?? defaultServerInfo;
-  const server = new McpServer(info);
+  const server = new McpServer(info, { instructions: serverInstructions });
   registerBridgeTools(server, engine, { watchChanges: false });
   const sessions = new Map<string, HttpSession>();
   let listener: import('node:http').Server | undefined;
@@ -126,9 +131,9 @@ export function createHttpAdapter(engine: BridgeEngine, options: HttpAdapterOpti
   app.use(express.json({ limit: '4mb' }));
 
   function createSession(id?: string): HttpSession {
-    const sessionServer = new McpServer(info);
+    const sessionServer = new McpServer(info, { instructions: serverInstructions });
     registerBridgeTools(sessionServer, engine, {
-      elicitation: Boolean(id),
+      elicitation: Boolean(id) && options.elicitation === true,
       watchChanges: Boolean(id),
     });
     // A stateless request has no stream to carry `tools/list_changed`, so the

@@ -9,6 +9,8 @@ type ToolResult = Awaited<ReturnType<BridgeEngine['callTool']>>;
 const waitingResult = z.object({
   taskState: z.literal('input-required'),
   taskId: z.string(),
+  requestId: z.string(),
+  agent: z.string().optional(),
   waiting: z.object({ message: z.string().optional() }),
 });
 
@@ -28,7 +30,7 @@ export async function elicitTaskInput(
   server: McpServer,
   engine: BridgeEngine,
   result: ToolResult,
-  requestId: RequestId,
+  mcpRequestId: RequestId,
   signal?: AbortSignal,
   onProgress?: (message: string) => void,
 ): Promise<ToolResult> {
@@ -38,11 +40,16 @@ export async function elicitTaskInput(
   }
   const parsed = waitingResult.safeParse(result.structuredContent);
   if (!parsed.success) return result;
-  const { taskId, waiting } = parsed.data;
+  const { taskId, requestId, agent, waiting } = parsed.data;
 
   const params: ElicitRequestFormParams = {
     mode: 'form',
-    message: (waiting.message ?? 'The agent requests input to continue.').slice(0, 4_000),
+    message: [
+      (agent ? 'The agent "' + agent + '"' : 'A remote agent') + ' asks:',
+      waiting.message ?? '(no text)',
+    ]
+      .join('\n')
+      .slice(0, 4_000),
     requestedSchema: {
       type: 'object',
       properties: { message: { type: 'string', title: 'Answer', minLength: 1 } },
@@ -59,7 +66,7 @@ export async function elicitTaskInput(
   active.add(taskId);
   try {
     const requestOptions = {
-      relatedRequestId: requestId,
+      relatedRequestId: mcpRequestId,
       signal,
       timeout: ELICITATION_TIMEOUT_MS,
     };
@@ -83,7 +90,11 @@ export async function elicitTaskInput(
     ) {
       return result;
     }
-    return await engine.callTool('task_reply', { taskId, message: value }, { signal, onProgress });
+    return await engine.callTool(
+      'task_reply',
+      { taskId, requestId, message: value },
+      { signal, onProgress },
+    );
   } finally {
     active.delete(taskId);
   }

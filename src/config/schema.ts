@@ -118,6 +118,15 @@ export const BridgeConfigSchema = z.object({
 
   fallbackTool: z.enum(['none', 'message']).default('message'),
 
+  /**
+   * How a request for input from an agent (`input-required`) reaches a
+   * person. `tool-result`: always as the tool result, for the calling model
+   * to handle. `elicit`: through MCP elicitation when the client declares
+   * that capability and the call is still open; otherwise as the tool
+   * result. The bridge never answers on its own in either mode.
+   */
+  approvals: z.enum(['tool-result', 'elicit']).default('tool-result'),
+
   syncBudgetMs: z.number().int().min(0).default(30_000),
 
   maxTasks: z.number().int().positive().optional(),
