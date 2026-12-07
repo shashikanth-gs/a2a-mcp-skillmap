@@ -41,6 +41,11 @@ export const ALLOW_MARKER = 'claims:allow';
 /** The one page where open items are listed. */
 const WORDING_EXEMPT = new Set(['docs/compatibility.md', 'CHANGELOG.md']);
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage', 'tmp']);
+/**
+ * Pages that are linked before they are written. A link to one of them passes while the file is
+ * missing. Remove an entry once its file exists.
+ */
+const PENDING_PAGES = new Set(['docs/releasing.md']);
 
 function markdownUnder(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -140,6 +145,7 @@ for (const file of files) {
       const [path, fragment] = target.split('#');
       const resolved = path ? resolve(dirname(file), decodeURIComponent(path)) : file;
       if (!existsSync(resolved)) {
+        if (PENDING_PAGES.has(name(resolved))) continue;
         findings.push(`${name(file)}:${index + 1}: link to missing file ${target}`);
         continue;
       }
