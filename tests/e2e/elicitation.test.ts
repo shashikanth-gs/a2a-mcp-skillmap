@@ -12,7 +12,7 @@ test.each([
     const wrapper = await startWrapper({ mode: 'ask' });
     try {
       const bridge = await startBridge(wrapper.url, {
-        config: { http: { stateful: true } },
+        config: { http: { stateful: true }, approvals: 'elicit' },
         capabilities: { elicitation },
       });
       try {
@@ -58,6 +58,7 @@ test('a declined elicitation leaves the permission request waiting for an explic
   const wrapper = await startWrapper({ mode: 'ask' });
   try {
     const bridge = await startStdioBridge(wrapper.url, {
+      args: ['--approvals', 'elicit'],
       capabilities: { elicitation: { form: {} } },
     });
     try {

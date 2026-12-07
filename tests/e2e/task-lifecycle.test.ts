@@ -38,6 +38,7 @@ function identity(result: CallToolResult) {
     taskState: string;
     sessionId: string;
     a2aTaskId: string;
+    requestId: string;
     waiting: { message: string; messageId: string; parts: Array<{ kind: string; data?: unknown }> };
   };
 }
@@ -138,11 +139,13 @@ describe('A2A task lifecycle through the built CLI', () => {
             text !== undefined
               ? {
                   taskId: waiting.taskId,
+                  requestId: waiting.requestId,
                   // To approve, the agent's text asks for the option number and a code.
                   message: text === 'approve' ? approvalReply(waiting.waiting.message) : text,
                 }
               : {
                   taskId: waiting.taskId,
+                  requestId: waiting.requestId,
                   data: { interactionId: offered?.interactionId, optionId },
                 },
         });

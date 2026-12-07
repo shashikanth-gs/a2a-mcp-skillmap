@@ -15,6 +15,7 @@ const structured = (result: unknown) =>
     taskState: string;
     sessionId: string;
     a2aTaskId: string;
+    requestId: string;
     text: string;
     waiting: { message: string; messageId: string; parts: unknown[] };
   };
@@ -127,7 +128,12 @@ describe('an agent served by the official A2A SDK', () => {
           const reply = structured(
             await bridge.client.callTool({
               name: 'task_reply',
-              arguments: { taskId: waiting.taskId, message: 'blue', data: { shade: 'navy' } },
+              arguments: {
+                taskId: waiting.taskId,
+                requestId: waiting.requestId,
+                message: 'blue',
+                data: { shade: 'navy' },
+              },
             }),
           );
           expect(reply).toMatchObject({
@@ -158,6 +164,7 @@ describe('an agent served by the official A2A SDK', () => {
     const agent = await startSdkAgent();
     try {
       const bridge = await startStdioBridge(agent.url, {
+        args: ['--approvals', 'elicit'],
         capabilities: { elicitation: { form: {} } },
       });
       try {
@@ -169,7 +176,7 @@ describe('an agent served by the official A2A SDK', () => {
         const result = structured(
           await bridge.client.callTool({ name: TOOL, arguments: { message: 'ask me' } }),
         );
-        expect(prompts).toEqual(['Which colour?']);
+        expect(prompts).toEqual(['The agent "Reference SDK Agent" asks:\nWhich colour?']);
         expect(result.taskState).toBe('completed');
         expect(result.text).toContain('green');
       } finally {
@@ -184,6 +191,7 @@ describe('an agent served by the official A2A SDK', () => {
     const agent = await startSdkAgent();
     try {
       const bridge = await startStdioBridge(agent.url, {
+        args: ['--approvals', 'elicit'],
         capabilities: { elicitation: { form: {} } },
       });
       try {
@@ -206,7 +214,7 @@ describe('an agent served by the official A2A SDK', () => {
 
         const reply = await bridge.client.callTool({
           name: 'task_reply',
-          arguments: { taskId: waiting.taskId, message: 'a password' },
+          arguments: { taskId: waiting.taskId, requestId: 'req_none', message: 'a password' },
         });
         expect(reply).toMatchObject({
           isError: true,

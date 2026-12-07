@@ -104,6 +104,12 @@ const executor = {
     };
 
     if (ctx.task) {
+      // "more" in an answer makes the agent ask a second, different question.
+      if (prompt.includes('more')) {
+        bus.publish(status(taskId, contextId, TaskState.TASK_STATE_INPUT_REQUIRED, 'Which size?'));
+        bus.finished();
+        return;
+      }
       finish('answer: ' + JSON.stringify(parts));
       return;
     }
