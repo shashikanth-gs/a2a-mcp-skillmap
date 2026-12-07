@@ -155,16 +155,8 @@ export type { ResolvedCard } from './a2a/card-url.js';
 // Observability
 export { createLogger, withCorrelation } from './core/logger.js';
 export type { LogLevel, LoggerOptions, Logger } from './core/logger.js';
-export {
-  Telemetry,
-  setOtelTracer,
-  getOtelTracer,
-  withSpan,
-  startClientSpan,
-  setOtelApi,
-} from './core/telemetry.js';
-export type { ClientSpan } from './core/telemetry.js';
-export type { TelemetryEvent, TelemetryListener, OtelTracerLike } from './core/telemetry.js';
+export { setOtelTracer, getOtelTracer, startClientSpan, setOtelApi } from './core/telemetry.js';
+export type { ClientSpan, OtelTracerLike } from './core/telemetry.js';
 
 // MCP transport adapters
 export { createStdioAdapter } from './mcp/stdio-server.js';

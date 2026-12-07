@@ -1,80 +1,15 @@
 /**
- * Telemetry hooks and metrics surface.
+ * Optional OpenTelemetry bridge.
  *
- * Consumers receive structured events without having to parse logs. An
- * optional OpenTelemetry span emission can be wired via
- * {@link setOtelTracer}, which is a no-op unless a tracer is provided
- * (keeps `@opentelemetry/api` as an optional peer dependency).
+ * A programmatic host can register a tracer with {@link setOtelTracer}. The
+ * bridge then opens one CLIENT span per outgoing A2A message
+ * ({@link startClientSpan}). Without a tracer nothing is created, and
+ * `@opentelemetry/api` stays an optional peer dependency.
  *
  * @module core/telemetry
  */
 
 import { parseTraceparent, type TraceCarrier } from './trace-context.js';
-
-// ---------------------------------------------------------------------------
-// Event shapes
-// ---------------------------------------------------------------------------
-
-export type TelemetryEvent =
-  | {
-      kind: 'invocation.start';
-      correlationId: string;
-      toolName: string;
-      agentUrl: string;
-      skillId: string;
-      timestamp: number;
-    }
-  | {
-      kind: 'invocation.end';
-      correlationId: string;
-      toolName: string;
-      outcome: 'success' | 'error' | 'long-path';
-      durationMs: number;
-      timestamp: number;
-    }
-  | {
-      kind: 'agent.resolve';
-      correlationId: string;
-      agentUrl: string;
-      outcome: 'success' | 'failure';
-      attempts: number;
-      durationMs: number;
-      timestamp: number;
-    }
-  | {
-      kind: 'task.transition';
-      correlationId: string;
-      taskId: string;
-      from: string;
-      to: string;
-      timestamp: number;
-    };
-
-export type TelemetryListener = (event: TelemetryEvent) => void;
-
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
-/**
- * Telemetry emitter. Callers register listeners via `subscribe`; each emit
- * call fans out synchronously to every listener. Listeners must not throw —
- * the emitter does not catch exceptions (tests should enforce this).
- */
-export class Telemetry {
-  private listeners: TelemetryListener[] = [];
-
-  subscribe(listener: TelemetryListener): () => void {
-    this.listeners.push(listener);
-    return () => {
-      this.listeners = this.listeners.filter((l) => l !== listener);
-    };
-  }
-
-  emit(event: TelemetryEvent): void {
-    for (const l of this.listeners) l(event);
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Optional OpenTelemetry bridge
@@ -108,25 +43,6 @@ export function setOtelTracer(tracer: OtelTracerLike | undefined): void {
 
 export function getOtelTracer(): OtelTracerLike | undefined {
   return _tracer;
-}
-
-/**
- * Helper that wraps an async block with an OpenTelemetry span when a tracer
- * is registered. Returns the block's result; the span is always closed.
- */
-export async function withSpan<T>(
-  name: string,
-  attributes: Record<string, unknown>,
-  block: () => Promise<T>,
-): Promise<T> {
-  const tracer = _tracer;
-  if (!tracer) return block();
-  const span = tracer.startSpan(name, { attributes });
-  try {
-    return await block();
-  } finally {
-    span.end();
-  }
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@
  */
 
 import { realpathSync } from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Command, Option } from 'commander';
 import { loadConfig, ConfigLoadError } from '../config/loader.js';
@@ -255,9 +256,25 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  runCli().catch((err) => {
-    process.stderr.write(`Fatal: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exit(1);
-  });
+  runCli()
+    .then(({ stop }) => {
+      // Finish cleanly on a termination signal: close the MCP transport and
+      // the HTTP listener, stop card refreshes, then exit.
+      let stopping = false;
+      const shutdown = () => {
+        if (stopping) return;
+        stopping = true;
+        setTimeout(() => process.exit(0), 3_000).unref();
+        void stop()
+          .catch(() => undefined)
+          .finally(() => process.exit(0));
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      process.stderr.write('Fatal: ' + (err instanceof Error ? err.message : String(err)) + os.EOL);
+      process.exit(1);
+    });
 }
 /* c8 ignore stop */
