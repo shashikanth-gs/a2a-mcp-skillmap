@@ -341,6 +341,16 @@ function taskMetadata(result: CanonicalResult): Record<string, unknown> {
 
 function appendTaskMetadata(content: ContentBlock[], result: CanonicalResult): ContentBlock[] {
   const metadata = taskMetadata(result);
+  // In `content` the agent's text already stands between the markers. The JSON
+  // block keeps the ids and the non-text parts and does not repeat that text.
+  const waiting = metadata['waiting'] as { parts?: unknown[] } | undefined;
+  if (waiting) {
+    const { message: _message, parts, ...ids } = waiting as Record<string, unknown>;
+    const other = (Array.isArray(parts) ? parts : []).filter(
+      (part) => (part as { kind?: unknown } | null)?.kind !== 'text',
+    );
+    metadata['waiting'] = { ...ids, ...(other.length > 0 ? { parts: other } : {}) };
+  }
   if (Object.keys(metadata).length > 0)
     content.push({ type: 'text', text: JSON.stringify(metadata) });
   return content;

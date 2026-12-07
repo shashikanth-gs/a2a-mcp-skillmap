@@ -398,13 +398,17 @@ export class BridgeEngine {
         currentRequest(this.taskManager.getTask(task.taskId) ?? task),
       );
 
-    if (task.state !== 'input-required') {
-      return this.runtime.claimRequest(task, requestId) === 'answered'
-        ? answered()
-        : notWaiting(task);
-    }
-    const claim = this.runtime.claimRequest(task, requestId);
-    if (claim === 'answered') return answered();
+    const deliveryUnknown = () =>
+      error(
+        'TASK_REPLY_DELIVERY_UNKNOWN',
+        'A reply for this requestId was sent earlier and the agent did not confirm it. It may have arrived, so nothing is sent again for this request. Read the task with task_status: if the agent moved on, continue from there; if it still shows the same request, stop the task with task_cancel',
+        currentRequest(this.taskManager.getTask(task.taskId) ?? task),
+      );
+    const earlier = this.runtime.claimRequest(task, requestId);
+    if (earlier === 'answered') return answered();
+    if (earlier === 'unknown') return deliveryUnknown();
+    if (task.state !== 'input-required') return notWaiting(task);
+    const claim = earlier;
     if (claim === 'stale') return stale(task);
 
     // Reserved. Confirm with the agent that the task still waits on this request.
@@ -477,7 +481,7 @@ export class BridgeEngine {
         'TASK_REPLY_DELIVERY_UNKNOWN',
         'The reply was sent but the agent did not confirm it (' +
           text +
-          '). It may or may not have arrived and it was not sent again. Read the task with task_status before you do anything else',
+          '). It may or may not have arrived, and nothing is sent again for this request. Read the task with task_status: if the agent moved on, continue from there; if it still shows the same request, stop the task with task_cancel',
       );
     }
   }

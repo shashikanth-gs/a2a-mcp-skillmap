@@ -711,29 +711,6 @@ describe('BridgeEngine async remote lifecycle', () => {
       expect(dispatch).toHaveBeenCalledTimes(4);
     });
 
-    it('says so when delivery is unknown, does not resend, and lets the caller retry once confirmed', async () => {
-      const dispatch = vi
-        .fn<A2ADispatcher['dispatch']>()
-        .mockResolvedValueOnce(asking('q1'))
-        .mockResolvedValueOnce({
-          kind: 'error',
-          code: 'A2A_PROTOCOL_ERROR',
-          message: 'socket hang up',
-        })
-        .mockResolvedValueOnce(completed);
-      const getTask = vi.fn(async () => asking('q1'));
-      const { engine } = await makeBridge({ dispatch, getTask }, { syncBudgetMs: 0 });
-      engineUnderTest = engine;
-      const { taskId, requestId } = tracked(await engine.callTool(tool, {}));
-      const unknown = failure(await callReply({ taskId, requestId, message: 'yes' }));
-      expect(unknown.code).toBe('TASK_REPLY_DELIVERY_UNKNOWN');
-      expect(dispatch).toHaveBeenCalledTimes(2);
-      // The agent still shows the same question: the caller may decide to send again.
-      const retry = await callReply({ taskId, requestId, message: 'yes' });
-      expect(retry.structuredContent).toMatchObject({ taskState: 'completed' });
-      expect(dispatch).toHaveBeenCalledTimes(3);
-    });
-
     it('frees the id when the agent rejects the reply and when the state cannot be confirmed', async () => {
       const dispatch = vi
         .fn<A2ADispatcher['dispatch']>()

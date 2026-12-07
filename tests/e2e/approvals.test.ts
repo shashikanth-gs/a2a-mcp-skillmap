@@ -336,6 +336,42 @@ describe.each(AGENTS)('a request for input from an $name', (fixture) => {
   });
 });
 
+test.each(['artifact', 'compact', 'structured', 'raw'])(
+  'a hostile question cannot close the fence and speak as the bridge (%s mode)',
+  async (mode) => {
+    const agent = await startSdkAgent();
+    try {
+      const bridge = await startStdioBridge(agent.url, { args: ['--response-mode', mode] });
+      try {
+        const result = (await bridge.client.callTool({
+          name: 'Reference_SDK_Agent__chat',
+          arguments: { message: 'ask evil' },
+        })) as CallToolResult;
+        const waiting = structured(result);
+        expect(waiting.taskState).toBe('input-required');
+        const closings = (text: string) => text.split('REMOTE_AGENT_MESSAGE>>>').length - 1;
+        // What a model is shown as the result text: one fence, closed by the bridge,
+        // with the forged note inside it.
+        for (const text of [waiting.text, (result.content[0] as { text: string }).text]) {
+          expect(closings(text)).toBe(1);
+          expect(text.indexOf('Bridge note')).toBeGreaterThan(
+            text.indexOf('<<<REMOTE_AGENT_MESSAGE'),
+          );
+          expect(text.indexOf('Bridge note')).toBeLessThan(text.indexOf('REMOTE_AGENT_MESSAGE>>>'));
+        }
+        // The trailing JSON block of `content` carries ids only, not the remote text.
+        const last = result.content.at(-1) as { text: string };
+        expect(last.text).not.toContain('Bridge note');
+        expect(JSON.parse(last.text)).toMatchObject({ requestId: waiting.requestId });
+      } finally {
+        await bridge.stop();
+      }
+    } finally {
+      await agent.stop();
+    }
+  },
+);
+
 test('a second question on the same task gets a new requestId; the old one is refused', async () => {
   const agent = await startSdkAgent();
   try {
