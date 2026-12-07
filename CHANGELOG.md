@@ -20,7 +20,7 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 - **HTTP defaults.** The listener binds `127.0.0.1`. Any other bind address requires inbound authentication. `Host` and `Origin` are validated.
 - **Card endpoint policy.** An agent-card interface on another origin than the configured URL is used only when its host is in `allowedHosts`. Agent URLs with user information are rejected.
 - **Trace context travels only in the W3C HTTP headers** `traceparent` and `tracestate` of the A2A request. Pre-release builds of 1.0 also copied it into the A2A message metadata.
-- **Requests for input.** `taskState` can be `input-required` or `auth-required`. An `input-required` result is an ordinary result that quotes the agent's question as untrusted content and carries `agent`, a single-use `requestId` and `waiting = { message, parts, messageId, timestamp }`. `task_reply` takes `{ taskId, requestId, message?, data? }`; `requestId` is required. Before sending, the bridge confirms with the agent that the task still waits on that question. Error codes: `TASK_REQUEST_STALE`, `TASK_REQUEST_ALREADY_ANSWERED`, `TASK_NOT_WAITING_FOR_INPUT`, `TASK_AUTH_REQUIRED`, `TASK_STATE_UNCONFIRMED`, `TASK_REPLY_REJECTED`, `TASK_REPLY_DELIVERY_UNKNOWN`. See [When an agent asks for input](docs/task-workflow.md#when-an-agent-asks-for-input).
+- **Requests for input.** `taskState` can be `input-required` or `auth-required`. An `input-required` result is an ordinary result that quotes the agent's question as untrusted content and carries `agent`, a `requestId` (at most one reply reaches the agent per ID) and `waiting = { message, parts, messageId, timestamp }`. `task_reply` takes `{ taskId, requestId, message?, data? }`; `requestId` is required. Before sending, the bridge confirms with the agent that the task still waits on that question. Error codes: `TASK_REQUEST_STALE`, `TASK_REQUEST_ALREADY_ANSWERED`, `TASK_NOT_WAITING_FOR_INPUT`, `TASK_AUTH_REQUIRED`, `TASK_STATE_UNCONFIRMED`, `TASK_REPLY_REJECTED`, `TASK_REPLY_DELIVERY_UNKNOWN`. See [When an agent asks for input](docs/task-workflow.md#when-an-agent-asks-for-input).
 - **Elicitation is opt-in.** A request for input is returned as the tool result unless `approvals` is set to `elicit`.
 - **Programmatic API.** `@a2a-js/sdk` 1.3.0 (was 0.3.13), `@modelcontextprotocol/sdk` 1.32.2 and Zod 4. A custom `clientFactory` returns the SDK 1.x `Client`; `TaskState` has two more values; the `A2ADispatcher` interface gained `cancelTask`, `signal`, `onAcknowledged` and `onProgress`.
 - **Removed exports:** `Telemetry`, `TelemetryEvent`, `TelemetryListener` and `withSpan`. Nothing in the bridge used them.
@@ -48,7 +48,7 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 ### Fixed
 
 - Non-streaming agents: a task that outlasts the request timeout is no longer reported as failed. The message is sent with `returnImmediately` (`blocking: false` in A2A 0.3) and the task is polled; an agent that answers only when the task is done is supported as well.
-- Cancellation reaches the agent. `task_cancel` and MCP request cancellation send `tasks/cancel` as soon as the agent has named the task; a request the agent has not acknowledged within 2 seconds is aborted and the task reported as cancelled.
+- Cancellation reaches the agent. `task_cancel` and MCP request cancellation send `tasks/cancel` as soon as the agent has named the task; when the agent has not named the task within 2 seconds, the bridge closes its request to the agent and reports the task as cancelled.
 - No MCP progress notification is sent after a call has returned its result.
 - A card interface outside the endpoint policy is skipped with a warning. The card is rejected only when no usable interface remains.
 - `allowedHosts`: `host` and `host:443` name the same HTTPS endpoint.
@@ -56,6 +56,11 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 - Inbound tokens are compared in constant time on their digests, independent of token length.
 - An agent card without a `skills` list is accepted (A2A 1.0 ProtoJSON leaves out empty lists).
 - The final answer of a streamed task is read from the task as the agent stores it, so chunked artifacts are complete.
+- The answer of a finished task is its artifacts: those without extension URIs, else all of them. A history or status message is used only when the task has no artifact.
+- A question is identified by the `messageId` of the agent's status message, so an agent that restamps the status on every read does not make a `requestId` stale.
+- A reply to a streaming agent whose send fails is reported (`TASK_REPLY_REJECTED` or `TASK_REPLY_DELIVERY_UNKNOWN`) and is not retried, as for non-streaming agents.
+- After `TASK_REPLY_DELIVERY_UNKNOWN` the `requestId` is spent: no second reply is sent for it.
+- `syncBudgetMs`, `taskRetentionMs` and `retry.initialDelayMs` are limited to 2147483647, the largest delay a timer accepts.
 - The remote conversation (`contextId`) is kept across calls, and a late acknowledgement is attached to a deferred task so that it can be read or cancelled.
 - Logs go to stderr only and honour the configured level. Prompts and tool arguments are not logged.
 - Both MCP transports report the installed package version.
@@ -65,7 +70,7 @@ The first stable release. Skillmap is a standard MCP server on one side and a st
 
 ### Security
 
-- Text from a remote agent in a request for input is quoted between markers and labelled as untrusted content.
+- Text from a remote agent (a question, or the status line of a running task) is put between one pair of markers and labelled as untrusted content. Invisible characters are removed and every form of the marker token in the text is rewritten first, so the text cannot close the fence. In `content`, the JSON block of a waiting result does not repeat the question text.
 - Outbound credentials and custom headers are sent only to the configured origin. Redirects on A2A operations are refused; card redirects follow the endpoint policy.
 - Optional `blockPrivateNetworks` per agent, checked on the DNS answer used for the connection.
 - Per-agent timeouts on every card request and A2A request.
