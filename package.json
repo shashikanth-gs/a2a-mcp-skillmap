@@ -44,7 +44,9 @@
     "prepublishOnly": "npm run clean && npm run build",
     "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts",
     "test:pack": "npm run build && node scripts/pack-smoke.mjs",
-    "typecheck:examples": "tsc --noEmit -p examples/tsconfig.json"
+    "typecheck:examples": "tsc --noEmit -p examples/tsconfig.json",
+    "docs:generate": "npm run build && node scripts/at-a-glance.mjs && node scripts/config-reference.mjs",
+    "check:claims": "npm run build && node scripts/check-docs-claims.mjs"
   },
   "keywords": [
     "a2a",
