@@ -1,25 +1,26 @@
 # Contributing
 
-Thanks for your interest. Short version:
+Thanks for your interest.
 
-1. Fork, branch, open a PR.
-2. Run `npm run lint && npm run test:coverage` locally before pushing.
-3. Follow [Conventional Commits](https://www.conventionalcommits.org/) — CI and the changelog rely on it.
+1. Fork, branch, open a pull request.
+2. Before pushing, run `npm run lint && npm run format:check && npm run check:claims && npm run test:coverage`. For a change to behaviour, also `npm run test:e2e`.
+3. Use [Conventional Commits](https://www.conventionalcommits.org/).
+4. For a change to the public contract (CLI, configuration, tool names and inputs, result shape, error codes, exports), add a changeset with `npm exec -- changeset`.
 
-Full details — dev setup, commit conventions, review process, release process, testing philosophy — live in [`docs/contributor-guide.md`](docs/contributor-guide.md).
+Set-up, commands, repository layout and testing are in the [contributor guide](docs/contributor-guide.md).
 
-## Reporting bugs / requesting features
+## Writing documentation
 
-Use the issue templates under the "Issues" tab. For security issues, see [`SECURITY.md`](SECURITY.md).
+The README and the docs state what the code does and what CI shows. Open items go on [docs/compatibility.md](docs/compatibility.md) only. `npm run check:claims` checks the wording, the relative links and the generated content; see [Writing documentation](docs/contributor-guide.md#writing-documentation).
+
+## Bugs and feature requests
+
+Open a [GitHub issue](https://github.com/shashikanth-gs/a2a-mcp-skillmap/issues/new). For a security issue, follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 
 ## Releases
 
-Add a release note with `npm exec -- changeset` for changes to the public contract. The Version Packages workflow opens a PR with the package version, lockfile and release notes. CI tests the revision on `main`, and the Publish to npm workflow checks whether that version is already on npm and runs `npm pack --dry-run` for new versions.
-
-The repository owner configures the `release` environment with required reviewers before setting `ENABLE_OIDC_RELEASE=true` in the repository's Actions variables. Under Trusted Publishing in the npm package settings, authorize GitHub Actions for owner `shashikanth-gs`, repository `a2a-mcp-skillmap`, workflow `publish.yml` and environment `release`. Enable the npm publish action for that connection. Approve the release job for the intended version and verified commit. The job uses npm OIDC and attaches provenance, then creates the matching GitHub release.
-
-See the [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/) for the configuration screens.
+Releases are prepared with Changesets and published from GitHub Actions with npm trusted publishing (OIDC) and provenance, through the protected `release` environment. The procedure is in [docs/releasing.md](docs/releasing.md).
 
 ## Code of conduct
 
-All interaction is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). Be kind; assume good faith.
+All interaction is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).

@@ -1,28 +1,27 @@
-# Security Policy
-
-## Outbound connections
-
-Configure each agent with an HTTP or HTTPS URL. Outbound bearer tokens, API keys, and custom headers are scoped to that URL's origin. Other origins require an explicit `allowedHosts` entry and receive no bridge credentials. Card redirects follow the same policy. Operation redirects are denied. Set `blockPrivateNetworks` to require public IP addresses at connect time. Loopback and private addresses remain available by default for local agent deployments. Store credentials in environment variables and reference them with `${ENV}` in a config file.
-
-## Reporting a vulnerability
-
-Please report security issues privately via [GitHub Security Advisories](https://github.com/shashikanth-gs/a2a-mcp-skillmap/security/advisories/new). Do not open public issues for suspected vulnerabilities.
-
-We aim to:
-
-- Acknowledge your report within **1 business day**.
-- Ship a patch release within **7 days** of confirming high-severity issues.
+# Security policy
 
 ## Supported versions
 
-The latest minor release of the current major line receives security fixes. Older majors are unsupported.
+Security fixes are released for the 1.0.x line.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | ✓         |
+| 1.0.x   | Yes       |
+| 0.x     | No        |
 
-## Scope + design
+## Reporting a vulnerability
 
-The HTTP listener binds to loopback by default and checks the request's Host and any supplied Origin. A non-loopback listener requires inbound authentication. Deploy it behind TLS when traffic crosses the local machine boundary.
+Report security issues privately through [GitHub Security Advisories](https://github.com/shashikanth-gs/a2a-mcp-skillmap/security/advisories/new). Do not open a public issue for a suspected vulnerability.
 
-See [`docs/security.md`](docs/security.md) for the threat model, secret-handling rules, authentication scope, and input-validation guarantees.
+We aim to:
+
+- acknowledge a report within 1 business day;
+- ship a patch release within 7 days of confirming a high-severity issue.
+
+## Design
+
+- The HTTP listener binds to loopback by default, validates `Host` and `Origin`, and requires inbound authentication for any other bind address.
+- Tokens and custom headers for an agent are sent only to the origin of that agent's configured URL. Other origins need an explicit `allowedHosts` entry and receive no credentials. Redirects on A2A operations are refused.
+- Tokens come from the environment or the config file, never from a CLI flag, and are redacted in logs.
+
+[docs/security.md](docs/security.md) describes the trust model, the network policy, secret handling and input validation.
