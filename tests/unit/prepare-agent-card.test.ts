@@ -88,3 +88,14 @@ describe('allowedHosts with a port', () => {
     );
   });
 });
+
+describe('a card without a skills list', () => {
+  it('resolves to an agent with no skills (ProtoJSON omits empty lists)', async () => {
+    const { AgentResolver } = await import('../../src/a2a/agent-resolver.js');
+    const { skills: _skills, ...withoutSkills } = card([
+      { url: agentUrl + '/a2a/jsonrpc', protocolBinding: 'JSONRPC' },
+    ]);
+    const resolver = new AgentResolver({ fetcher: async () => withoutSkills });
+    await expect(resolver.resolve(agentUrl)).resolves.toMatchObject({ name: 'Agent', skills: [] });
+  });
+});

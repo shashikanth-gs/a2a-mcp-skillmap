@@ -178,18 +178,20 @@ const card = {
   securityRequirements: [],
   defaultInputModes: ['text/plain'],
   defaultOutputModes: ['text/plain'],
-  skills: [
-    {
-      id: 'chat',
-      name: 'Chat',
-      description: 'Answer a message',
-      tags: [],
-      examples: [],
-      inputModes: [],
-      outputModes: [],
-      securityRequirements: [],
-    },
-  ],
+  skills: options.noSkills
+    ? []
+    : [
+        {
+          id: 'chat',
+          name: 'Chat',
+          description: 'Answer a message',
+          tags: [],
+          examples: [],
+          inputModes: [],
+          outputModes: [],
+          securityRequirements: [],
+        },
+      ],
   signatures: [],
   iconUrl: undefined,
 };

@@ -73,7 +73,13 @@ export function startWrapper(
  * shares no code with a2a-wrapper.
  */
 export function startSdkAgent(
-  options: { streaming?: boolean; restOnly?: boolean; legacyOnly?: boolean; port?: number } = {},
+  options: {
+    streaming?: boolean;
+    restOnly?: boolean;
+    legacyOnly?: boolean;
+    noSkills?: boolean;
+    port?: number;
+  } = {},
 ) {
   return startAgent(SDK_AGENT, options);
 }

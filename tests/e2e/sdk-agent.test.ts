@@ -66,6 +66,28 @@ describe('an agent served by the official A2A SDK', () => {
     }
   });
 
+  test('offers a message tool for an agent whose card lists no skills', async () => {
+    const agent = await startSdkAgent({ noSkills: true });
+    try {
+      const bridge = await startStdioBridge(agent.url);
+      try {
+        const { tools } = await bridge.client.listTools();
+        expect(tools.map((tool) => tool.name)).toContain('Reference_SDK_Agent__message');
+        const result = structured(
+          await bridge.client.callTool({
+            name: 'Reference_SDK_Agent__message',
+            arguments: { message: 'no skills' },
+          }),
+        );
+        expect(result.text).toBe('echo: no skills');
+      } finally {
+        await bridge.stop();
+      }
+    } finally {
+      await agent.stop();
+    }
+  });
+
   test('returns a direct message answer', async () => {
     const agent = await startSdkAgent();
     try {

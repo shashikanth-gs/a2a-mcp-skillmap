@@ -52,17 +52,20 @@ export const AgentCardShapeSchema = z
     protocolVersion: z.string().optional(),
     defaultInputModes: z.array(z.string()).default([]),
     defaultOutputModes: z.array(z.string()).default([]),
-    skills: z.array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string().min(1),
-        description: z.string().optional(),
-        tags: z.array(z.string()).default([]),
-        inputModes: z.array(z.string()).optional(),
-        outputModes: z.array(z.string()).optional(),
-        inputSchema: z.record(z.string(), z.unknown()).optional(),
-      }),
-    ),
+    skills: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          name: z.string().min(1),
+          description: z.string().optional(),
+          tags: z.array(z.string()).default([]),
+          inputModes: z.array(z.string()).optional(),
+          outputModes: z.array(z.string()).optional(),
+          inputSchema: z.record(z.string(), z.unknown()).optional(),
+        }),
+      )
+      // An A2A 1.0 card is ProtoJSON, where an empty list may be left out.
+      .default([]),
   })
   .refine((card) => card.url !== undefined || card.supportedInterfaces !== undefined, {
     message: 'Expected url or supportedInterfaces',
