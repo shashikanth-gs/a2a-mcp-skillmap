@@ -54,11 +54,14 @@ export async function dispatchStreaming(
   let handle: A2ADispatchTaskHandle | undefined;
   let resumeId = params.reply ? params.a2aTaskId : undefined;
   let previousText: string | undefined;
+  // A reply counts as delivered once its own stream produced an event.
+  let delivered = !params.reply;
   const maxReconnects = 2;
 
   for (let attempt = 0; ; attempt++) {
     try {
       for await (const { payload } of events) {
+        delivered = true;
         if (!payload) continue;
         if (payload.$case === 'message') {
           if (!(params.reply && resumeId)) return normalizeRemoteResult(payload.value);
@@ -114,7 +117,9 @@ export async function dispatchStreaming(
         }
       }
     } catch (error) {
-      if (!resumeId || params.signal?.aborted) throw error;
+      // The send itself failed: report it. Subscribing to the task instead
+      // would hide the failure and count the reply as sent.
+      if (!resumeId || !delivered || params.signal?.aborted) throw error;
     }
 
     if (!resumeId) {

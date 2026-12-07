@@ -79,28 +79,32 @@ function waitingRequest(
   };
 }
 
-/** Identity of a waiting request on the wire: the status message and its time. */
+/**
+ * Identity of a waiting request on the wire. The `messageId` of the status
+ * message identifies it. The status timestamp is not part of it when an id
+ * exists: an agent may restamp the status on every read. Only a message
+ * without an id falls back to its time and text.
+ */
 export function requestSignature(waiting: WaitingRequest | undefined): string {
-  return JSON.stringify([
-    waiting?.messageId ?? '',
-    waiting?.timestamp ?? '',
-    waiting?.message ?? '',
-  ]);
+  return waiting?.messageId
+    ? JSON.stringify([waiting.messageId])
+    : JSON.stringify(['', waiting?.timestamp ?? '', waiting?.message ?? '']);
 }
 
 /**
  * The artifacts that hold the answer. An artifact that lists extension URIs
  * (`Artifact.extensions`) carries data of an A2A extension. The bridge
  * activates no extensions, so the plain artifacts are the answer; extension
- * artifacts are used only when a task has nothing else to offer.
+ * artifacts are used only when a task has no plain artifact.
  */
 function answerArtifacts(task: Task): Record<string, unknown>[] {
   const plain = task.artifacts.filter((item) => !item.extensions?.length);
   if (plain.length > 0) return plain.map(normalizeArtifact);
+  // Artifacts are the task's output; a history or status message is not.
+  if (task.artifacts.length > 0) return task.artifacts.map(normalizeArtifact);
   const message = [...task.history].reverse().find((item) => item.role === Role.ROLE_AGENT);
   const fallback = message ?? task.status?.message;
-  if (fallback) return [normalizeMessage(fallback)];
-  return task.artifacts.map(normalizeArtifact);
+  return fallback ? [normalizeMessage(fallback)] : [];
 }
 
 export function normalizeRemoteTask(task: Task): A2ADispatchResponse {

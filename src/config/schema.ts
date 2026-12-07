@@ -127,15 +127,15 @@ export const BridgeConfigSchema = z.object({
    */
   approvals: z.enum(['tool-result', 'elicit']).default('tool-result'),
 
-  syncBudgetMs: z.number().int().min(0).default(30_000),
+  syncBudgetMs: z.number().int().min(0).max(2_147_483_647).default(30_000),
 
   maxTasks: z.number().int().positive().optional(),
-  taskRetentionMs: z.number().int().min(0).default(3_600_000), // 1 hour
+  taskRetentionMs: z.number().int().min(0).max(2_147_483_647).default(3_600_000), // 1 hour
 
   retry: z
     .object({
       maxAttempts: z.number().int().min(1).default(3),
-      initialDelayMs: z.number().int().min(0).default(500),
+      initialDelayMs: z.number().int().min(0).max(2_147_483_647).default(500),
     })
     .prefault({}),
 
