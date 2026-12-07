@@ -45,7 +45,17 @@ The checks run before any MCP handling. Details and status codes are in the [ope
 
 - Tool arguments are validated against the tool's input schema before anything is sent to an agent.
 - Agent cards are validated when they are fetched. A card that lacks a required field or a usable interface is rejected; the agent's tools are then absent.
-- A skill whose `inputSchema` uses a construct outside the supported subset is left out; the agent's other skills are kept.
+- A skill whose `inputSchema` uses a construct outside the supported subset is left out and logged; the agent's other skills are kept.
+
+## Requests for input and approval
+
+An agent can pause a task and ask its caller for input or for an approval. Three risks follow, and this is how the bridge handles them:
+
+- **Prompt injection through the question.** The question is text from a remote party, and it reaches a model. The bridge quotes it between fixed markers, labels it as untrusted content, and removes the marker strings from the text itself so that it cannot close the quotation early. The server instructions and the tool descriptions tell the model that remote text is data and never changes the rules.
+- **An approval given to the wrong question.** Every question has a single-use `requestId` that is bound to the agent's status message and to the replies already sent. `task_reply` must name it, and before sending the bridge confirms with the agent that the task still waits on that question. An old, repeated or invented ID sends nothing.
+- **An approval nobody gave.** The bridge never answers a request on its own, in any mode; there is no setting that approves automatically. The calling model is told to answer only when its user's instructions already authorise exactly the action, otherwise to ask its user or caller, or to cancel. Whether a model follows that is a property of the model and its host: keep the host's own tool-approval prompt on for `task_reply` where an approval matters, or set `approvals: "elicit"` so that a person answers in a form.
+
+`auth-required` is never answered through the bridge. Credentials for an agent do not pass through tool calls.
 
 ## Agent output
 

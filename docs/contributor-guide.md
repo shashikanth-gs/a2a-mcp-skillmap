@@ -48,7 +48,7 @@ The engine (`src/core/engine.ts`) knows nothing about stdio or HTTP, and nothing
 - State what the code does and what a test or CI job shows. Something that is still open goes on [Compatibility](compatibility.md), written as a fact, and nowhere else. `npm run check:claims` enforces the wording; a line that needs a flagged phrase for another reason carries the marker `claims:allow` in an HTML comment.
 - Every command, config snippet and error message in the docs is one that was run. Config snippets must pass `validateConfig`.
 - Do not edit generated content by hand: the "At a glance" block of the README (`scripts/at-a-glance.mjs`) and `docs/config-reference.md` (`scripts/config-reference.mjs`). A new configuration key needs a description in `scripts/config-reference.mjs`; the check fails until it has one.
-- The sections between `<!-- approvals:begin -->` and `<!-- approvals:end -->` state the input and approval flow. Change them together, and link to them instead of repeating their content.
+- The flow for requests for input is described once, in [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input). Other pages give a short summary and link there. What was run with real MCP hosts is stated on [Compatibility](compatibility.md) only.
 - A change to a tool name, a tool input, the result shape, an error code, a flag, a config key or a default is a change to the public contract. Update [Tool results](tool-results.md), the [API reference](api-reference.md) or the [CLI reference](cli-reference.md) in the same pull request.
 
 ## Commits and pull requests

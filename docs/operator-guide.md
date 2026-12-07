@@ -19,8 +19,8 @@ npx -y a2a-mcp-skillmap --a2a-url http://127.0.0.1:4003 --transport http --port 
 
 The endpoint is `http://127.0.0.1:3000/mcp`.
 
-- **Stateless by default.** Each POST stands alone and needs no `initialize` first. A stateless connection has no channel for server notifications, so the server reports `tools.listChanged: false` and does not use elicitation.
-- **Stateful with `http.stateful: true`.** `initialize` returns an `Mcp-Session-Id` header that the client sends on every later request; `DELETE /mcp` ends the session. Stateful sessions receive `tools/list_changed` and support MCP elicitation ([When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input)). The process keeps up to 256 sessions and ends a session after 30 idle minutes.
+- **Stateless by default.** Each POST stands alone and needs no `initialize` first. A stateless connection has no channel for server notifications, so the server reports `tools.listChanged: false`, and `approvals: "elicit"` returns the tool result instead of a form.
+- **Stateful with `http.stateful: true`.** `initialize` returns an `Mcp-Session-Id` header that the client sends on every later request; `DELETE /mcp` ends the session. Stateful sessions receive `tools/list_changed`, and can show the elicitation form of `approvals: "elicit"` ([When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input)). The process keeps up to 256 sessions and ends a session after 30 idle minutes.
 - The request body limit is 4 MB.
 
 `tools.listChanged` is `true` on stdio and on stateful HTTP, and `false` on stateless HTTP.
@@ -75,7 +75,7 @@ After start-up:
 
 | Code | Meaning                                                                                                                                                                   |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | The MCP client closed the stdio connection                                                                                                                                |
+| `0`  | The MCP client closed the stdio connection, or the process received SIGINT or SIGTERM                                                                                     |
 | `1`  | Fatal error: no agent resolved, `--require-all` not met, a missing token for a configured auth mode, a non-loopback HTTP bind without inbound auth, an invalid flag value |
 | `2`  | Configuration error: schema validation, an unreadable or invalid config file, an unset `${ENV}` variable                                                                  |
 | `3`  | The HTTP port is in use or not permitted                                                                                                                                  |
@@ -133,7 +133,7 @@ The listener speaks plain HTTP. Terminate TLS at a reverse proxy, forward `/mcp`
 
 `auth.mode` is `none`, `bearer` or `api_key` (with `headerName`, default `X-API-Key`). `headers` adds fixed request headers, for example for a gateway. Both are sent on the card request and on every A2A request to that agent.
 
-Tokens have no CLI flag. Write `${NAME}` in the config file and set the variable in the environment of the bridge process; with stdio that is the environment the MCP client gives the server.
+Tokens have no CLI flag. Write `${NAME}` in the config file and set the variable in the environment of the bridge process; with stdio that is the environment the MCP client gives the server. A value that itself contains `${` is written with a doubled dollar sign: `$${` gives a literal `${`.
 
 ## Card endpoint policy
 
@@ -163,7 +163,7 @@ The contract and one real result per mode are in [Tool results](tool-results.md)
 
 ## Sessions and tasks
 
-`syncBudgetMs`, `taskRetentionMs` and `maxTasks` control how long a call waits, how long a finished task stays readable and how many tasks are tracked. [Tasks](task-workflow.md) describes the behaviour.
+`syncBudgetMs`, `taskRetentionMs` and `maxTasks` control how long a call waits, how long a finished task stays readable and how many tasks are tracked. `approvals` decides whether a request for input from an agent is returned as the tool result (`tool-result`, the default) or shown to the person at the client as an MCP elicitation form (`elicit`). [Tasks](task-workflow.md) describes the behaviour.
 
 ## Logging
 
@@ -214,8 +214,8 @@ Without a tracer the caller's context is forwarded unchanged. The CLI registers 
 ## Shutdown
 
 - **stdio:** the process ends with exit code 0 when the client closes the connection.
-- **http:** stop the process with a signal. The CLI installs no signal handlers, so open requests end with the process.
-- Tasks that were running stay on the agent; the bridge's records of them are gone after a restart. A program that embeds the bridge can call `stop()` on the adapter and the bridge for an orderly close.
+- **SIGINT and SIGTERM:** the CLI closes the MCP transport and the HTTP listener, stops the card refresh and exits with code 0. If that takes longer than 3 seconds it exits anyway.
+- Tasks that were running stay on the agent; the bridge's records of them are gone after a restart. A program that embeds the bridge calls `stop()` on the adapter and on the bridge.
 
 ## Operational limits
 
@@ -223,5 +223,5 @@ Without a tracer the caller's context is forwarded unchanged. The CLI registers 
 - **One process.** There is no shared store between instances. Behind a load balancer, stateful HTTP sessions and task IDs need sticky routing.
 - **Bindings.** JSON-RPC and HTTP+JSON. gRPC is not offered.
 - **Credentials.** Bearer token, API key and fixed headers. OAuth flows and mutual TLS are not built in; put a gateway in front of the agent for those.
-- **Input schemas.** A skill's optional `inputSchema` is read as a subset of JSON Schema: `type`, `properties`, `required`, `items` (single schema), `enum`, and boolean `additionalProperties`. A skill whose schema uses anything else is left out of the tool list.
+- **Input schemas.** A skill's optional `inputSchema` is read as a subset of JSON Schema: `type`, `properties`, `required`, `items` (single schema), `enum`, and boolean `additionalProperties`. A skill whose schema uses anything else is left out of the tool list, with a `warn` log line `Ignoring a skill whose input schema is not supported`. A schema that is not of type `object` is accepted: the tool takes the value under `args`.
 - **Sizes.** 4 MB per HTTP request body, 256 stateful sessions, 1000 tracked tasks by default.

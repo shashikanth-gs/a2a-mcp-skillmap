@@ -152,7 +152,7 @@ Code that read `structuredContent.artifacts[].data` keeps working. Code that sho
 ### Task handles and errors
 
 - A task handle is still a successful result with `taskId` and `taskState`. Its text now says which tool to call next, and `structuredContent` has it in `text` in every mode.
-- `taskState` has two new values, `input-required` and `auth-required`, and the result can carry `waiting`. See [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input).
+- `taskState` has two new values, `input-required` and `auth-required`. Such a result carries the agent's request in `waiting`, the asking `agent`, and for `input-required` a `requestId`. 0.2.x could not pass on a request for input at all. See [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input).
 - Errors keep their shape: `isError: true`, `Error [CODE]: ...` in `content`, `structuredContent.error`. New codes are listed in [Tool results](tool-results.md#error-codes-in-tool-results).
 
 ## Tool names
@@ -165,7 +165,7 @@ Names are built the same way, `{prefix}__{skillId}`, and the prefix still comes 
 
 Without `name`, your tool names do not change. With it they become `research__<skillId>` and stay the same when the agent renames itself; update allow-lists and prompts that mention the old names.
 
-There is a fourth built-in tool, `task_reply`, next to `task_status`, `task_result` and `task_cancel`.
+There is a fourth built-in tool, `task_reply { taskId, requestId, message?, data? }`, next to `task_status`, `task_result` and `task_cancel`. The four task tools declare an `outputSchema`. The server also returns `instructions` at `initialize`.
 
 ## Start-up
 
@@ -219,11 +219,12 @@ Nothing was removed or renamed in the configuration schema, the CLI flags or the
 | Kind         | Added in 1.0                                                                                                                   |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | Per agent    | `name`, `headers`, `allowedHosts`, `transport`, `protocolVersion`, `blockPrivateNetworks`, `cardTimeoutMs`, `requestTimeoutMs` |
-| Top level    | `requireAllAgents`, `cardRefreshMs`, `maxTasks`, `propagation`                                                                 |
+| Top level    | `requireAllAgents`, `cardRefreshMs`, `maxTasks`, `approvals`, `propagation`                                                    |
 | `http`       | `host`, `allowedHosts`, `allowedOrigins`, `stateful`                                                                           |
-| CLI flags    | `--host`, `--require-all`, `--card-refresh-ms`, `--task-retention-ms`, `--max-tasks`                                           |
-| Environment  | `A2A_MCP_HOST`, `A2A_MCP_TRACE_FORWARDING`, `A2A_MCP_PARENT_AGENT_ID`                                                          |
-| Config files | `${NAME}` and `${NAME:-default}` in string values are replaced from the environment                                            |
+| CLI flags    | `--host`, `--require-all`, `--card-refresh-ms`, `--task-retention-ms`, `--max-tasks`, `--approvals`                            |
+| Environment  | `A2A_MCP_HOST`, `A2A_MCP_APPROVALS`, `A2A_MCP_TRACE_FORWARDING`, `A2A_MCP_PARENT_AGENT_ID`                                     |
+| Config files | `${NAME}` and `${NAME:-default}` in string values are replaced from the environment; `$${` gives a literal `${`                |
+| Process      | SIGINT and SIGTERM close the transports and exit with code 0                                                                   |
 
 Stricter than before:
 
@@ -244,12 +245,12 @@ For programs that import from `a2a-mcp-skillmap`:
 | `DefaultA2ADispatcher` | The constructor takes `{ agents, logger, propagation, clientFactory }`. A custom `clientFactory` returns the `Client` of `@a2a-js/sdk` 1.x (`@a2a-js/sdk/client`), no longer an `A2AClient`.                                                                   |
 | `A2ADispatcher`        | A custom dispatcher receives `signal`, `onAcknowledged`, `onProgress`, `reply` and `replyMessageId` in `dispatch`, and may implement `cancelTask`, `configureAgents` and `updateAgent`. A `task-handle` response may carry `state`, `waiting` and `streaming`. |
 | `TaskState`            | Adds `input-required` and `auth-required`. Update exhaustive `switch` statements and custom `TaskStore` filters.                                                                                                                                               |
-| `ResponseProjector`    | A custom projector that should honour the 1.0 contract returns the answer in `structuredContent.text` as well. `CanonicalResult` gained `waiting`.                                                                                                             |
+| `ResponseProjector`    | A custom projector that should honour the 1.0 contract returns the answer in `structuredContent.text` as well. `CanonicalResult` gained `waiting` and `agent`. With a custom projector the task tools declare no `outputSchema`.                               |
 | `createHttpAdapter`    | Accepts `host`, `allowedHosts`, `allowedOrigins` and `stateful`, and throws when the host is not loopback and no inbound auth is given.                                                                                                                        |
 | `AgentConfig`          | Gained `name`, `headers` and the per-agent connection settings.                                                                                                                                                                                                |
 | New exports            | `WaitingRequest`, `WaitingTaskState`, `TaskReply`, `TaskRequest`, `A2ADispatchTaskHandle`, `DispatcherPropagation`, the trace-context helpers, `startClientSpan`, `setOtelApi`.                                                                                |
 
-No export of 0.2.1 was removed. The package no longer ships source maps.
+Removed exports: `Telemetry`, `TelemetryEvent`, `TelemetryListener` and `withSpan`. The bridge never emitted events to that emitter and never called the helper; for spans, register a tracer with `setOtelTracer` ([Operator guide](operator-guide.md#opentelemetry-spans-programmatic)). Every other export of 0.2.1 is still there. The package no longer ships source maps.
 
 The five programs in [`examples/programmatic`](../examples/programmatic/) compile against the 1.0 API.
 

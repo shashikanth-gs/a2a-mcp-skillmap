@@ -14,22 +14,23 @@ A setting can come from a flag, an environment variable or the JSON file named b
 
 ## Flags
 
-| Flag                       | Environment variable        | Config key         | Default     | Meaning                                                                                    |
-| -------------------------- | --------------------------- | ------------------ | ----------- | ------------------------------------------------------------------------------------------ |
-| `--a2a-url <url>`          | `A2A_MCP_AGENTS`            | `agents[].url`     | required    | Agent base URL or agent-card URL. Repeat the flag; separate URLs in the variable by commas |
-| `--config <path>`          |                             |                    |             | JSON configuration file                                                                    |
-| `--transport <mode>`       | `A2A_MCP_TRANSPORT`         | `transport`        | `stdio`     | `stdio` or `http`                                                                          |
-| `--port <n>`               | `A2A_MCP_PORT`              | `http.port`        | `3000`      | HTTP port                                                                                  |
-| `--host <address>`         | `A2A_MCP_HOST`              | `http.host`        | `127.0.0.1` | HTTP bind address. A non-loopback address requires inbound authentication                  |
-| `--response-mode <mode>`   | `A2A_MCP_RESPONSE_MODE`     | `responseMode`     | `artifact`  | `artifact`, `compact`, `structured` or `raw`. See [Tool results](tool-results.md)          |
-| `--fallback-tool <mode>`   | `A2A_MCP_FALLBACK_TOOL`     | `fallbackTool`     | `message`   | `message` or `none`: the tool for an agent whose card lists no skills                      |
-| `--sync-budget-ms <ms>`    | `A2A_MCP_SYNC_BUDGET_MS`    | `syncBudgetMs`     | `30000`     | How long a call waits before it returns a task handle. `0` waits without limit             |
-| `--task-retention-ms <ms>` | `A2A_MCP_TASK_RETENTION_MS` | `taskRetentionMs`  | `3600000`   | How long a finished task stays readable                                                    |
-| `--max-tasks <n>`          |                             | `maxTasks`         | `1000`      | Most tasks tracked at once                                                                 |
-| `--require-all`            |                             | `requireAllAgents` | `false`     | Exit unless every agent resolves at start-up                                               |
-| `--card-refresh-ms <ms>`   |                             | `cardRefreshMs`    | `0`         | Interval for re-reading agent cards. `0` is off                                            |
-| `--log-level <level>`      | `A2A_MCP_LOG_LEVEL`         | `logging.level`    | `info`      | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                       |
-| `-h`, `--help`             |                             |                    |             | Print the options and exit                                                                 |
+| Flag                       | Environment variable        | Config key         | Default       | Meaning                                                                                                                                                              |
+| -------------------------- | --------------------------- | ------------------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--a2a-url <url>`          | `A2A_MCP_AGENTS`            | `agents[].url`     | required      | Agent base URL or agent-card URL. Repeat the flag; separate URLs in the variable by commas                                                                           |
+| `--config <path>`          |                             |                    |               | JSON configuration file                                                                                                                                              |
+| `--transport <mode>`       | `A2A_MCP_TRANSPORT`         | `transport`        | `stdio`       | `stdio` or `http`                                                                                                                                                    |
+| `--port <n>`               | `A2A_MCP_PORT`              | `http.port`        | `3000`        | HTTP port                                                                                                                                                            |
+| `--host <address>`         | `A2A_MCP_HOST`              | `http.host`        | `127.0.0.1`   | HTTP bind address. A non-loopback address requires inbound authentication                                                                                            |
+| `--response-mode <mode>`   | `A2A_MCP_RESPONSE_MODE`     | `responseMode`     | `artifact`    | `artifact`, `compact`, `structured` or `raw`. See [Tool results](tool-results.md)                                                                                    |
+| `--fallback-tool <mode>`   | `A2A_MCP_FALLBACK_TOOL`     | `fallbackTool`     | `message`     | `message` or `none`: the tool for an agent whose card lists no skills                                                                                                |
+| `--approvals <mode>`       | `A2A_MCP_APPROVALS`         | `approvals`        | `tool-result` | `tool-result` or `elicit`: how a request for input from an agent reaches a person. See [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input) |
+| `--sync-budget-ms <ms>`    | `A2A_MCP_SYNC_BUDGET_MS`    | `syncBudgetMs`     | `30000`       | How long a call waits before it returns a task handle. `0` waits without limit                                                                                       |
+| `--task-retention-ms <ms>` | `A2A_MCP_TASK_RETENTION_MS` | `taskRetentionMs`  | `3600000`     | How long a finished task stays readable                                                                                                                              |
+| `--max-tasks <n>`          |                             | `maxTasks`         | `1000`        | Most tasks tracked at once                                                                                                                                           |
+| `--require-all`            |                             | `requireAllAgents` | `false`       | Exit unless every agent resolves at start-up                                                                                                                         |
+| `--card-refresh-ms <ms>`   |                             | `cardRefreshMs`    | `0`           | Interval for re-reading agent cards. `0` is off                                                                                                                      |
+| `--log-level <level>`      | `A2A_MCP_LOG_LEVEL`         | `logging.level`    | `info`        | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                                                 |
+| `-h`, `--help`             |                             |                    |               | Print the options and exit                                                                                                                                           |
 
 ## Environment variables without a flag
 
@@ -64,7 +65,7 @@ Everything that differs per agent: `name`, `auth`, `headers`, `allowedHosts`, `t
 }
 ```
 
-String values may contain `${NAME}` or `${NAME:-default}`; they are replaced from the environment at start-up. Tokens have no flag, so that they do not end up in shell history or process listings.
+String values may contain `${NAME}` or `${NAME:-default}`; they are replaced from the environment at start-up. `$${` gives a literal `${`. Tokens have no flag, so that they do not end up in shell history or process listings.
 
 All keys are listed in the [Configuration reference](config-reference.md).
 
@@ -72,7 +73,7 @@ All keys are listed in the [Configuration reference](config-reference.md).
 
 | Code | Meaning                                                                                                                                                                   |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | The MCP client closed the stdio connection; `--help`                                                                                                                      |
+| `0`  | The MCP client closed the stdio connection; SIGINT or SIGTERM; `--help`                                                                                                   |
 | `1`  | Fatal error: no agent resolved, `--require-all` not met, a missing token for a configured auth mode, a non-loopback HTTP bind without inbound auth, an invalid flag value |
 | `2`  | Configuration error: schema validation, an unreadable or invalid config file, an unset `${NAME}` variable                                                                 |
 | `3`  | The HTTP port is in use or not permitted                                                                                                                                  |

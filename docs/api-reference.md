@@ -12,6 +12,7 @@ One tool per skill, named `{prefix}__{skillId}` (see [Tool names](../README.md#t
 | ------------------------------------- | ------------------------------------------------------------------------------- |
 | Has no `inputSchema`                  | `{ "message": string, "sessionId"?: string }`                                   |
 | Has an `inputSchema` of type `object` | The properties of that schema, plus `"sessionId"?: string`                      |
+| Has an `inputSchema` of another type  | `{ "args": <a value of that type>, "sessionId"?: string }`                      |
 | The agent lists no skills             | One tool `{prefix}__message` with `{ "message": string, "sessionId"?: string }` |
 
 `sessionId` is never sent to the agent as an argument; it selects the conversation. See [Continue a conversation](task-workflow.md#continue-a-conversation).
@@ -20,14 +21,18 @@ One tool per skill, named `{prefix}__{skillId}` (see [Tool names](../README.md#t
 
 Always registered, whatever the agents are.
 
-| Tool          | Input                                                       | Purpose                                                                   |
-| ------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `task_status` | `{ "taskId": string }`                                      | State and latest status line of a task                                    |
-| `task_result` | `{ "taskId": string }`                                      | The answer of a task, or its current state                                |
-| `task_cancel` | `{ "taskId": string }`                                      | Cancel a running or waiting task                                          |
-| `task_reply`  | `{ "taskId": string, "message"?: string, "data"?: object }` | Reply to a task in `input-required`; at least one of `message` and `data` |
+| Tool          | Input                                                                            | Purpose                                                                                                                               |
+| ------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `task_status` | `{ "taskId": string }`                                                           | State and latest status line of a task                                                                                                |
+| `task_result` | `{ "taskId": string }`                                                           | The answer of a task, or its current state                                                                                            |
+| `task_cancel` | `{ "taskId": string }`                                                           | Cancel a running or waiting task                                                                                                      |
+| `task_reply`  | `{ "taskId": string, "requestId": string, "message"?: string, "data"?: object }` | Answer the question of a task in `input-required`. `requestId` comes from the result that asked; at least one of `message` and `data` |
 
-Behaviour is described in [Tasks](task-workflow.md); the result of every tool in [Tool results](tool-results.md). Tools declare no `outputSchema`.
+Behaviour is described in [Tasks](task-workflow.md); the result of every tool in [Tool results](tool-results.md). The four task tools declare an `outputSchema`; skill tools do not ([why](tool-results.md#outputschema)).
+
+### Server instructions
+
+The `initialize` result carries `instructions` for the calling model: how to continue a session, how to read a running task, and what to do when an agent asks for input. The text is quoted in [What the calling model is told](task-workflow.md#what-the-calling-model-is-told).
 
 ### What is sent to the agent
 
@@ -76,17 +81,17 @@ Five complete programs are in [`examples/programmatic`](../examples/programmatic
 
 ### `createBridge(config, options): BridgeInstance`
 
-| Parameter                | Type                             | Description                                                                   |
-| ------------------------ | -------------------------------- | ----------------------------------------------------------------------------- |
-| `config`                 | `BridgeConfig`                   | The result of `validateConfig`, `parseConfig` or `loadConfig`                 |
-| `options.dispatcher`     | `A2ADispatcher`                  | Required. `new DefaultA2ADispatcher()` for the standard A2A client            |
-| `options.projector`      | `ResponseProjector`              | Replaces the result shaping of [Tool results](tool-results.md)                |
-| `options.namingStrategy` | `ToolNamingStrategy`             | Replaces the `{prefix}__{skillId}` scheme                                     |
-| `options.registryStore`  | `RegistryStore`                  | Where resolved agents are kept. Default: `MemoryRegistryStore`                |
-| `options.taskStore`      | `TaskStore`                      | Where tasks are kept. Default: `MemoryTaskStore`                              |
-| `options.agentResolver`  | `AgentResolver`                  | Replaces card fetching, for example in tests                                  |
-| `options.authProviders`  | `Map<string, AgentAuthProvider>` | Per-agent credentials keyed by agent URL. Default: built from `config.agents` |
-| `options.canceller`      | `A2ACanceller`                   | Replaces the dispatcher's `tasks/cancel` for `task_cancel`                    |
+| Parameter                | Type                             | Description                                                                                        |
+| ------------------------ | -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `config`                 | `BridgeConfig`                   | The result of `validateConfig`, `parseConfig` or `loadConfig`                                      |
+| `options.dispatcher`     | `A2ADispatcher`                  | Required. `new DefaultA2ADispatcher()` for the standard A2A client                                 |
+| `options.projector`      | `ResponseProjector`              | Replaces the result shaping of [Tool results](tool-results.md). No `outputSchema` is then declared |
+| `options.namingStrategy` | `ToolNamingStrategy`             | Replaces the `{prefix}__{skillId}` scheme                                                          |
+| `options.registryStore`  | `RegistryStore`                  | Where resolved agents are kept. Default: `MemoryRegistryStore`                                     |
+| `options.taskStore`      | `TaskStore`                      | Where tasks are kept. Default: `MemoryTaskStore`                                                   |
+| `options.agentResolver`  | `AgentResolver`                  | Replaces card fetching, for example in tests                                                       |
+| `options.authProviders`  | `Map<string, AgentAuthProvider>` | Per-agent credentials keyed by agent URL. Default: built from `config.agents`                      |
+| `options.canceller`      | `A2ACanceller`                   | Replaces the dispatcher's `tasks/cancel` for `task_cancel`                                         |
 
 ```ts
 interface BridgeInstance {
@@ -100,14 +105,14 @@ interface BridgeInstance {
 
 ### Configuration
 
-| Function                              | Description                                                                                                                                                             |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `validateConfig(input): BridgeConfig` | Validates an object and fills in the defaults. Throws a `ZodError`                                                                                                      |
-| `parseConfig(json): BridgeConfig`     | The same for a JSON string                                                                                                                                              |
-| `loadConfig(sources?): BridgeConfig`  | Merges `sources.cli`, `sources.env` and the file at `sources.filePath` (in that order of precedence), replaces `${ENV}` references, validates. Throws `ConfigLoadError` |
-| `prettyPrintConfig(config): string`   | JSON with two-space indentation; `parseConfig` reads it back                                                                                                            |
-| `redactConfig(config)`                | A copy with tokens and header values replaced by `[REDACTED]`, for logging                                                                                              |
-| `BridgeConfigSchema`                  | The Zod 4 schema. Its keys are listed in the [Configuration reference](config-reference.md)                                                                             |
+| Function                              | Description                                                                                                                                                                                          |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validateConfig(input): BridgeConfig` | Validates an object and fills in the defaults. Throws a `ZodError`                                                                                                                                   |
+| `parseConfig(json): BridgeConfig`     | The same for a JSON string                                                                                                                                                                           |
+| `loadConfig(sources?): BridgeConfig`  | Merges `sources.cli`, `sources.env` and the file at `sources.filePath` (in that order of precedence), replaces `${ENV}` references (`$${` gives a literal `${`), validates. Throws `ConfigLoadError` |
+| `prettyPrintConfig(config): string`   | JSON with two-space indentation; `parseConfig` reads it back                                                                                                                                         |
+| `redactConfig(config)`                | A copy with tokens and header values replaced by `[REDACTED]`, for logging                                                                                                                           |
+| `BridgeConfigSchema`                  | The Zod 4 schema. Its keys are listed in the [Configuration reference](config-reference.md)                                                                                                          |
 
 ### `BridgeEngine`
 
@@ -129,10 +134,10 @@ class BridgeEngine {
 
 ### Transport adapters
 
-| Function                                | Description                                                                                                                                                           |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createStdioAdapter(engine, { info? })` | An `McpServer` on stdin and stdout. `start()`, `stop()`                                                                                                               |
-| `createHttpAdapter(engine, options)`    | Streamable HTTP at `/mcp` on Express. Options: `port`, `host`, `allowedHosts`, `allowedOrigins`, `stateful`, `inboundAuth`, `info`. `start()`, `stop()`, `actualPort` |
+| Function                                              | Description                                                                                                                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createStdioAdapter(engine, { info?, elicitation? })` | An `McpServer` on stdin and stdout. `start()`, `stop()`. `elicitation: true` is what `approvals: "elicit"` sets                                                                      |
+| `createHttpAdapter(engine, options)`                  | Streamable HTTP at `/mcp` on Express. Options: `port`, `host`, `allowedHosts`, `allowedOrigins`, `stateful`, `elicitation`, `inboundAuth`, `info`. `start()`, `stop()`, `actualPort` |
 
 `createHttpAdapter` throws when `host` is not loopback and `inboundAuth` is missing or `none`. `start()` rejects with `HttpPortUnavailableError` (`code: "PORT_UNAVAILABLE"`) when the port is in use.
 
