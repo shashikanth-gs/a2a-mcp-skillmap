@@ -86,7 +86,7 @@ There are two ways to cancel, with the same effect:
 
 The bridge sends A2A `tasks/cancel` to the agent and stops following the task. `task_cancel` returns `taskState: "cancelled"` when the agent confirms, and `TASK_CANCEL_FAILED` when it does not. `task_cancel` on a task that is already final returns `TASK_ALREADY_TERMINAL`.
 
-`tasks/cancel` needs the agent's task ID. If the cancellation arrives before the agent has named the task, the bridge waits up to 2 seconds for the ID. If the agent still has not named the task, the bridge aborts the request that is in flight and reports the task as `cancelled`.
+`tasks/cancel` needs the agent's task ID. If the cancellation arrives before the agent has named the task, the bridge waits up to 2 seconds for the ID. If the agent still has not named the task, the bridge closes its request to the agent and reports the task as `cancelled`. Closing the request is all the bridge can tell an agent about a task without an ID; what the agent does then is up to the agent.
 
 A cancelled MCP request returns an error result with the code `TASK_CANCELLED`.
 
@@ -123,10 +123,13 @@ sequenceDiagram
 
 The tool call that reaches the paused task returns an ordinary result, with `isError` unset. This applies to a skill tool, to `task_status` and `task_result`, and to a `task_reply` whose answer led to a further question.
 
-- `text` (in `content` and in `structuredContent.text`) says which agent paused, quotes the agent's message between the markers `<<<REMOTE_AGENT_MESSAGE` and `REMOTE_AGENT_MESSAGE>>>` as untrusted remote content, and lists three choices with the exact `task_reply` and `task_cancel` calls.
+- `text` (in `content` and in `structuredContent.text`) says which agent paused, puts the agent's message between the markers `<<<REMOTE_AGENT_MESSAGE` and `REMOTE_AGENT_MESSAGE>>>` as untrusted remote content, and lists three choices with the exact `task_reply` and `task_cancel` calls.
 - `structuredContent` carries `taskId`, `taskState: "input-required"`, `sessionId`, `a2aTaskId`, `agent`, `requestId` and `waiting`.
 - `agent` is the alias of the agent (`agents[].name`), or the name on its card.
-- `waiting` is the agent's A2A status message, passed through unchanged: `{ message, parts, messageId, timestamp }`. `message` is its text; `parts` holds every part, data parts included. The bridge does not interpret it.
+- `structuredContent.waiting` is the agent's A2A status message, passed through unchanged: `{ message, parts, messageId, timestamp }`. `message` is its text; `parts` holds every part, data parts included. The bridge does not interpret it.
+- In `content`, the JSON block at the end does not repeat the question: its `waiting` holds `messageId`, `timestamp` and the parts that are not text.
+
+The markers are a fence that the agent's text cannot close. Before the bridge adds its one pair of markers, it removes invisible and text-direction characters from the text and rewrites every occurrence of the marker token (`remote agent message` in any letter case, joined by `_`, `-`, spaces or nothing) to `remote-agent-text`. The closing marker therefore appears exactly once, written by the bridge. The status line of a running task is fenced the same way.
 
 A real result is shown in [Tool results](tool-results.md#a-task-that-asks-for-input).
 
@@ -136,8 +139,8 @@ There is no expiry field. A2A defines no deadline for an input request, so the b
 
 Every question has a `requestId`, issued by the bridge: `req_` followed by 24 hexadecimal characters. It is opaque.
 
-- It is bound to the agent's status message (its `messageId`, timestamp and text) and to the number of replies already sent on the task. A new question gets a new ID, and so does the same wording asked again after a reply.
-- It works for one reply.
+- It is bound to the `messageId` of the agent's status message and to the number of replies already sent on the task. When the agent sends no `messageId`, the timestamp and the text of the status message take its place. A new question gets a new ID, and so does the same wording asked again after a reply.
+- At most one reply reaches the agent per `requestId`. An ID stays usable only when it is certain that the agent did not take a reply: after `TASK_STATE_UNCONFIRMED` (nothing was sent) and after `TASK_REPLY_REJECTED` (the agent refused the message).
 - It is valid in the bridge process that issued it.
 
 The ID makes sure that an answer goes only to the question it was written for. A model that answers from stale context, or two callers that answer at once, cannot approve something they did not see.
@@ -162,18 +165,20 @@ The result of `task_reply` is the result of the task from there on: the answer, 
 
 A reply that cannot be sent returns an error result. `structuredContent.error.details` carries `taskId` and `taskState`, and, when the task still asks, the current `requestId` and `waiting`, so the caller can decide again without another call.
 
-| Code                            | Meaning                                                                                                                       | Was anything sent? |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| `TASK_REQUEST_STALE`            | The `requestId` is not the one of the question the task asks now                                                              | No                 |
-| `TASK_REQUEST_ALREADY_ANSWERED` | A reply with this `requestId` was sent already, or is being sent                                                              | Not again          |
-| `TASK_NOT_WAITING_FOR_INPUT`    | The task is running, finished, failed or cancelled                                                                            | No                 |
-| `TASK_AUTH_REQUIRED`            | The task is in `auth-required`                                                                                                | No                 |
-| `TASK_STATE_UNCONFIRMED`        | `tasks/get` failed, so the bridge could not confirm the question. The `requestId` stays usable                                | No                 |
-| `TASK_REPLY_REJECTED`           | The agent answered the message with a JSON-RPC error. The task still waits and the `requestId` stays usable                   | Sent and refused   |
-| `TASK_REPLY_DELIVERY_UNKNOWN`   | The message was sent and no confirmation came back. The bridge does not send it again. Read the task with `task_status` first | Possibly           |
-| `VALIDATION_FAILED`             | Neither `message` nor `data` was given                                                                                        | No                 |
+| Code                            | Meaning                                                                                                                                                                      | Was anything sent? |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `TASK_REQUEST_STALE`            | The `requestId` is not the one of the question the task asks now                                                                                                             | No                 |
+| `TASK_REQUEST_ALREADY_ANSWERED` | A reply with this `requestId` was sent already, or is being sent                                                                                                             | Not again          |
+| `TASK_NOT_WAITING_FOR_INPUT`    | The task is running, finished, failed or cancelled                                                                                                                           | No                 |
+| `TASK_AUTH_REQUIRED`            | The task is in `auth-required`                                                                                                                                               | No                 |
+| `TASK_STATE_UNCONFIRMED`        | `tasks/get` failed, so the bridge could not confirm the question. The `requestId` stays usable                                                                               | No                 |
+| `TASK_REPLY_REJECTED`           | The agent answered the message with a JSON-RPC error. The task still waits and the `requestId` stays usable                                                                  | Sent and refused   |
+| `TASK_REPLY_DELIVERY_UNKNOWN`   | The message was sent and no confirmation came back. It may have arrived, so the `requestId` is spent: every further `task_reply` with it returns this code and sends nothing | Possibly, once     |
+| `VALIDATION_FAILED`             | Neither `message` nor `data` was given                                                                                                                                       | No                 |
 
-After `TASK_REPLY_DELIVERY_UNKNOWN` the same `requestId` is accepted again only if the agent still shows the same question, which step 2 of the next `task_reply` checks.
+After `TASK_REPLY_DELIVERY_UNKNOWN`, read the task with `task_status`. If the agent moved on, continue from there; a new question has its own `requestId`. If the task still shows the same request, the bridge will not send a second reply for it: `task_cancel` ends the task.
+
+The same holds for streaming and non-streaming agents. A reply whose send fails is reported, `TASK_REPLY_REJECTED` for a JSON-RPC error and `TASK_REPLY_DELIVERY_UNKNOWN` otherwise, and is not retried.
 
 ### What the calling model is told
 
