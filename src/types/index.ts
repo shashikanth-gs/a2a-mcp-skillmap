@@ -54,7 +54,7 @@ export interface CanonicalResult {
   taskState?: TaskState; // present only on long-path
   sessionId?: string; // stable context ID across multi-turn interactions
   waiting?: WaitingRequest;
-  /** Name of the agent that owns the task (its tool prefix). */
+  /** Name of the agent that owns the task: its configured alias, or the name on its card. */
   agent?: string;
   artifacts: Artifact[];
   metadata: ResultMetadata;

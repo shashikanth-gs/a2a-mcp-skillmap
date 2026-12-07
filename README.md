@@ -223,7 +223,7 @@ Never invent an approval. If you cannot ask anyone and are not already authorise
 
 - **`requestId`** names this one question. `task_reply { taskId, requestId, message?, data? }` needs it, and it works once. A reply with an old or invented ID sends nothing to the agent and returns the question that is open now.
 - **Before a reply is sent**, the bridge reads the task from the agent and confirms that it still waits on the same question. The reply is then one ordinary A2A message on the same task.
-- **The server `instructions`** that MCP clients receive at `initialize` state the same three choices, so the calling model follows them: answer only when already authorised, otherwise ask its own user or caller, or cancel. With Claude Code as the client this was exercised end to end ([Compatibility](docs/compatibility.md#input-requests-through-a-calling-agent)).
+- **The server `instructions`** that MCP clients receive at `initialize` state the same three choices, so the calling model is told what to do: answer only when already authorised, otherwise ask its own user or caller, or cancel. With Claude Code as the client this was exercised end to end ([Compatibility](docs/compatibility.md#input-requests-through-a-calling-agent)).
 - **`approvals: "elicit"`** (off by default) shows the question to the person at the MCP client as an MCP elicitation form, for clients that declare that capability. A declined or unanswered form leaves the task waiting.
 - **`auth-required`** is different: the agent wants its caller to sign in with it, outside the bridge. `task_reply` refuses it.
 
