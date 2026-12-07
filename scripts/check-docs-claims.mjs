@@ -45,7 +45,7 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage', 'tmp']);
  * Pages that are linked before they are written. A link to one of them passes while the file is
  * missing. Remove an entry once its file exists.
  */
-const PENDING_PAGES = new Set(['docs/releasing.md']);
+const PENDING_PAGES = new Set();
 
 function markdownUnder(dir, out = []) {
   if (!existsSync(dir)) return out;
