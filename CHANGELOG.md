@@ -7,41 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0]
+## [1.0.0] - 2026-12-07
 
-The stable release combines fixes, security hardening, A2A 1.0 and 0.3 interoperability, streaming, and approvals. See the [migration guide](docs/migration-1.0.md).
+The first stable release. Skillmap is a standard MCP server on one side and a standard A2A client on the other: A2A v1.0 and v0.3, JSON-RPC and REST, streaming and non-streaming agents. From this version on, the CLI, the configuration schema, tool names and inputs, the result shape, the task states and the error codes are the public contract. Upgrading from 0.2.x: see the [migration guide](docs/migration-1.0.md).
+
+### Breaking
+
+- **Result shape.** Every successful result carries the answer in `content` and in `structuredContent.text`, in every response mode. `content` ends with one JSON text block that holds the session and task fields. The default `artifact` mode now returns `structuredContent`; `structured` and `raw` put the answer text first in `content`. See [Tool results](docs/tool-results.md).
+- **`compact` mode returns the answer.** It used to return a summary of at most 280 characters ("success: 1 artifact(s) from ...") and no `structuredContent`.
+- **Streamed text is one block.** Consecutive text parts of one artifact are joined into one text block.
+- **Partial start-up.** The bridge starts when at least one agent resolves and keeps retrying the others. Pass `--require-all` for the old behaviour of failing when any agent is unreachable.
+- **HTTP defaults.** The listener binds `127.0.0.1`. Any other bind address requires inbound authentication. `Host` and `Origin` are validated.
+- **Card endpoint policy.** An agent-card interface on another origin than the configured URL is used only when its host is in `allowedHosts`. Agent URLs with user information are rejected.
+- **Trace context travels only in the W3C HTTP headers** `traceparent` and `tracestate` of the A2A request. Pre-release builds of 1.0 also copied it into the A2A message metadata.
+- **Waiting tasks and replies.** `taskState` can be `input-required` or `auth-required`, results can carry `waiting = { message, parts, messageId }`, and `task_reply` takes `{ taskId, message?, data? }`. The details are stated in one place: [When an agent asks for input](docs/task-workflow.md#when-an-agent-asks-for-input).
+- **Programmatic API.** `@a2a-js/sdk` 1.3.0 (was 0.3.13), `@modelcontextprotocol/sdk` 1.32.2 and Zod 4. A custom `clientFactory` returns the SDK 1.x `Client`; `TaskState` has two more values; the `A2ADispatcher` interface gained `cancelTask`, `signal`, `onAcknowledged` and `onProgress`.
+- **No source maps in the package.**
 
 ### Added
 
-- Discover A2A 1.0 and 0.3 cards and use JSON-RPC or REST through A2A SDK 1.x.
-- Stream status from streaming agents, resume interrupted subscriptions, and send MCP progress to clients that request it.
-- Retry unavailable agents after partial startup. Configure ETag-based refresh for healthy agents. Connected stdio and stateful HTTP clients receive tool-list changes.
-- Use an optional per-agent name for stable tool prefixes, and set per-agent headers with environment variable substitution.
-- Return waiting approval and authentication states in tool results. Reply to an input request with task_reply, or use form elicitation on stdio and on opt-in stateful HTTP.
-- Bound completed task retention and the number of tracked tasks.
-- Forward trace context and caller attribution to sub-agents. Programmatic integrations can register an OpenTelemetry tracer for client spans.
-- Test the built bridge against a keyless real-wrapper server on Node 20 and 22, including a weekly compatibility check with the latest wrapper version.
-
-### Changed
-
-- Keep artifact as the default response mode. Successful results expose the remote conversation ID in artifact, compact, raw and structured responses. Artifact mode adds task and session metadata alongside the MCP blocks.
-- Serve healthy agents when others are unavailable. Use --require-all to require successful discovery of every configured agent.
-- Migrate custom A2A client factories to the A2A SDK 1.x interface and project schemas using Zod 4.
-- Use Changesets for version PRs and gated npm OIDC publishing with provenance.
+- A2A v1.0 next to v0.3, over JSON-RPC and HTTP+JSON (REST). Per agent: `protocolVersion` and `transport`.
+- Streaming agents: status updates as MCP progress notifications, and resubscription when a stream breaks.
+- Non-streaming agents: the task is followed with `tasks/get`, so it can run longer than one request.
+- `agents[].name`: an alias that fixes the tool-name prefix, `{name}__{skillId}`.
+- Per-agent `headers`, `allowedHosts`, `blockPrivateNetworks`, `cardTimeoutMs` and `requestTimeoutMs`; `${NAME}` and `${NAME:-default}` in config files.
+- `cardRefreshMs` / `--card-refresh-ms`: conditional (ETag) refresh of agent cards. `tools/list_changed` for clients on stdio and stateful HTTP.
+- `http.stateful`: MCP sessions over Streamable HTTP, with `http.allowedHosts` and `http.allowedOrigins`.
+- The `task_reply` tool, and MCP elicitation for clients that declare it.
+- `maxTasks` / `--max-tasks`, `--task-retention-ms`, `--host`, `--require-all`.
+- Forwarding of the caller's W3C trace context; optional `propagation.parentAgentId` and `propagation.propagatedMetadata`; an OpenTelemetry client span per A2A message for programs that register a tracer.
+- Generated documentation: the configuration reference comes from the schema, and `npm run check:claims` checks wording, links and generated content.
+- End-to-end tests of the built CLI against two independent A2A servers (an agent on the official `@a2a-js/sdk` server and an `@a2a-wrapper/core` server), and a packed-tarball check. CI workflows for Linux, macOS and Windows with Node.js 20, 22 and 24.
 
 ### Fixed
 
-- Log structured diagnostics exclusively on stderr and honor the configured log level. Tool invocation logs omit prompts and arguments.
-- Report the installed package version over both MCP transports.
-- Preserve the remote conversation across calls. Attach late acknowledgements to deferred tasks so callers can poll or cancel them.
-- Send task cancellation to the remote agent, including on MCP client cancellation during a streaming call.
-- Serve consecutive MCP requests over stateless HTTP using a transport per request.
+- Non-streaming agents: a task that outlasts the request timeout is no longer reported as failed. The message is sent with `returnImmediately` (`blocking: false` in A2A 0.3) and the task is polled; an agent that answers only when the task is done is supported as well.
+- Cancellation reaches the agent. `task_cancel` and MCP request cancellation send `tasks/cancel` as soon as the agent has named the task; a request the agent has not acknowledged within 2 seconds is aborted and the task reported as cancelled.
+- No MCP progress notification is sent after a call has returned its result.
+- A card interface outside the endpoint policy is skipped with a warning. The card is rejected only when no usable interface remains.
+- `allowedHosts`: `host` and `host:443` name the same HTTPS endpoint.
+- `tools.listChanged` is advertised only where it can be delivered: stdio and stateful HTTP, not stateless HTTP.
+- Inbound tokens are compared in constant time on their digests, independent of token length.
+- An agent card without a `skills` list is accepted (A2A 1.0 ProtoJSON leaves out empty lists).
+- The final answer of a streamed task is read from the task as the agent stores it, so chunked artifacts are complete.
+- The remote conversation (`contextId`) is kept across calls, and a late acknowledgement is attached to a deferred task so that it can be read or cancelled.
+- Logs go to stderr only and honour the configured level. Prompts and tool arguments are not logged.
+- Both MCP transports report the installed package version.
+- Stateless Streamable HTTP serves consecutive requests, with one transport per request.
 
 ### Security
 
-- Bind HTTP to loopback by default, require inbound authentication on non-loopback binds, and validate Host and Origin.
-- Scope outbound credentials to the configured origin, validate advertised interfaces and redirects, and apply per-agent deadlines and optional private-network blocking.
-- Upgrade the MCP SDK to 1.32.2, Zod to 4.6.7 and affected production transitive dependencies.
+- Outbound credentials and custom headers are sent only to the configured origin. Redirects on A2A operations are refused; card redirects follow the endpoint policy.
+- Optional `blockPrivateNetworks` per agent, checked on the DNS answer used for the connection.
+- Per-agent timeouts on every card request and A2A request.
+- Updated production dependencies: MCP SDK 1.32.2, Zod 4.6.7.
 
 ## [0.2.1] — 2026-05-13
 
