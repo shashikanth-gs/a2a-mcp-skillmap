@@ -1,40 +1,65 @@
 # Security
 
-## Threat model
+What the bridge trusts, what it protects, and the settings that matter. The short form is the [production checklist](../README.md#production-checklist). To report a vulnerability, follow the [security policy](../SECURITY.md).
 
-The bridge sits between an MCP client (trusted) and one or more A2A agents (partially-trusted external services). The primary security concerns are:
+## Trust model
 
-1. **Credential exposure** — bearer tokens / API keys must never leak to logs, telemetry, or error messages.
-2. **Auth bypass** — inbound HTTP auth must reject unauthenticated requests before any MCP handling occurs.
-3. **Supply-chain** — validated transitive dependencies only; no runtime code evaluation.
-4. **Input validation** — tool arguments are Zod-validated before any outbound call (Property 6).
+| Party          | Trust                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| The MCP client | Over stdio: trusted, it launched the process. Over HTTP: every request must pass the Host, Origin and credential checks                 |
+| The A2A agents | You choose them. Their cards and answers are treated as data: validated, never executed. Their answers reach your model as tool results |
+| The operator   | Supplies the configuration and the tokens                                                                                               |
 
-## Secret handling
+The bridge runs no code from agents or clients, writes nothing to disk and starts no other process.
 
-- Credentials enter the system only via environment variables or configuration files. **Never via CLI flags** (to avoid shell history / `ps` leakage).
-- All logging paths run credential values through pino's `redact` paths. The fixed redaction token is `[REDACTED]`.
-- `redactConfig()` produces a safe-for-logging snapshot of any `BridgeConfig`.
-- Auth providers' `redactedDescription()` methods return strings that never contain the underlying token (Property 11).
+## Inbound: MCP clients
 
-## Authentication scope
+- **stdio** opens no port and has no authentication.
+- **HTTP binds `127.0.0.1` by default.** A bind address outside loopback requires `http.inboundAuth` with mode `bearer` or `api_key`; without it the process exits at start-up.
+- **`Host` is validated** against the loopback names and `http.allowedHosts`, which stops DNS-rebinding requests from a browser.
+- **`Origin` is validated** when present: the listener's own loopback origin or an entry of `http.allowedOrigins`.
+- **Tokens are compared in constant time**, on SHA-256 digests, so neither the content nor the length of the expected token affects the timing.
+- **The listener speaks plain HTTP.** Use a TLS-terminating proxy for traffic that leaves the machine.
+- **Limits:** 4 MB per request body, 256 stateful sessions, 30 minutes of session idle time.
 
-- **Inbound auth** is HTTP-only. The stdio transport has no authentication by design — the caller is a trusted local process.
-- **Outbound auth** is per-agent and only sent to the configured URL origin. Endpoints on other origins require an explicit `allowedHosts` entry and receive no configured credentials. For agents that should only use public endpoints, set `blockPrivateNetworks: true`.
-- **Inbound HTTP** checks the request Host and any supplied Origin. Non-loopback binding requires inbound authentication. For Docker, set `http.host: "0.0.0.0"` only with inbound auth, configure the allowed Host and Origin values, and terminate TLS at your proxy for network access.
-- Constant-time comparison is used for bearer/API-key validation in `safeEqual()` to avoid timing oracles.
+The checks run before any MCP handling. Details and status codes are in the [operator guide](operator-guide.md#authentication).
+
+## Outbound: A2A agents
+
+- **Agent URLs are HTTP or HTTPS** and must not contain a user name or password.
+- **Credentials stay on the configured origin.** The token of `auth`, the custom `headers` and the trace headers are sent only to the origin of the agent's `url`.
+- **Other origins need `allowedHosts`.** An interface or redirect target on another host is used only when it is listed, and it receives no credentials. An interface outside the policy is skipped with a warning.
+- **Redirects** are followed for the agent card only, at most five times and within the same policy. A redirect on an A2A operation is refused.
+- **`blockPrivateNetworks: true`** makes the bridge refuse agent hosts that are or resolve to non-public addresses. The check uses the DNS answer of the actual connection. Turn it on for agents on the public internet to keep a hostile card or DNS record from steering requests into your network. It is off by default so that local agents work.
+- **Timeouts** bound every card request and A2A request (`cardTimeoutMs`, `requestTimeoutMs`).
+
+## Secrets
+
+- Tokens come from the config file or the environment. There is no CLI flag for a token.
+- Write `${NAME}` in the config file to read a token from the environment. An unset variable stops start-up and names the variable, not a value.
+- Log lines do not contain prompts, tool arguments or answers. Token fields are written as `[REDACTED]`.
+- `redactConfig()` returns a copy of a configuration with tokens and header values replaced, for programs that log their configuration.
+- `propagation.propagatedMetadata` is size-limited, and values of keys that look like secrets are replaced before sending.
 
 ## Input validation
 
-- Tool arguments are validated against the declared Zod schema before the A2A client is contacted. Invalid arguments return an MCP error with `VALIDATION_FAILED` code and never reach the remote agent.
-- Agent cards are validated against `AgentCardShapeSchema` at startup; malformed cards cause the agent to be rejected.
-- Skill input schemas (JSON Schema draft-07 subset) are converted to Zod at startup. Unsupported constructs cause the skill to be rejected (but other skills on the same agent continue).
+- Tool arguments are validated against the tool's input schema before anything is sent to an agent.
+- Agent cards are validated when they are fetched. A card that lacks a required field or a usable interface is rejected; the agent's tools are then absent.
+- A skill whose `inputSchema` uses a construct outside the supported subset is left out; the agent's other skills are kept.
 
-## Denial of service
+## Agent output
 
-- Long-running tasks are tracked in-memory with a configurable retention window (`taskRetentionMs`, default 1 h). Terminal tasks are evicted on interval or on access.
-- Agent card fetches retry with bounded `retry.maxAttempts` and exponential backoff — no unbounded retry loops.
-- The bridge sets a 4 MB HTTP body limit, caps stateful HTTP sessions, and evicts idle sessions.
+An agent's answer is passed to the MCP client as it is: text, data, links and media. The bridge does not filter it. Treat it like any tool output: connect agents you trust, and leave the tool-approval settings of your MCP client on.
 
-## Vulnerability reporting
+File links in an answer are passed as links. The bridge does not fetch them.
 
-Please report security issues privately via GitHub's "Security Advisories" feature on the project repository. Do not file public issues for suspected vulnerabilities. We aim to acknowledge within one business day and to ship a patch release within seven days of confirmation for high-severity issues.
+## Resource limits
+
+- Tracked tasks are capped by `maxTasks` (1000) and expire `taskRetentionMs` (one hour) after they finish.
+- Card fetches at start-up are retried a fixed number of times (`retry.maxAttempts`); background retries back off to once a minute.
+
+## Supply chain
+
+- Dependencies are pinned to exact versions in `package.json`.
+- The release gate runs `npm audit --omit=dev`.
+- Releases are published from GitHub Actions with npm trusted publishing (OIDC) and provenance. See [Releasing](releasing.md).

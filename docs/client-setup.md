@@ -1,90 +1,156 @@
 # Connect an MCP client
 
-Use Node.js 20 or newer on the machine that will run Skillmap. The bridge needs a reachable A2A base URL or Agent Card URL. For a local agent, that URL must be reachable from the machine running the MCP server, including when the client runs in a container or a remote workspace.
+Skillmap is a standard MCP server. A client either launches it as a stdio server or connects to it over Streamable HTTP. You need Node.js 20 or later on the machine that runs skillmap, and an A2A agent URL that is reachable from that machine.
 
-[Claude Desktop and Cursor](#claude-desktop-and-cursor) · [VS Code and GitHub Copilot](#vs-code-and-github-copilot) · [Streamable HTTP](#streamable-http) · [Verify a source checkout](#verify-a-source-checkout) · [Troubleshooting](#troubleshooting)
+[Claude Desktop](#claude-desktop) · [Claude Code](#claude-code) · [Cursor](#cursor) · [VS Code](#vs-code) · [Any other client](#any-other-stdio-client) · [Streamable HTTP](#streamable-http) · [Several agents and tokens](#several-agents-and-tokens) · [From a source checkout](#from-a-source-checkout)
 
-## Claude Desktop and Cursor
+The snippets below are the ones in [`examples/mcp-clients`](../examples/mcp-clients/), where each file also shows a variant with a config file and a token.
 
-Copy the [stdio configuration](../README.md#quickstart) and replace its example agent URL.
+## Claude Desktop
 
-| Client         | Configuration                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Claude Desktop | `claude_desktop_config.json` in `~/Library/Application Support/Claude/` on macOS or `%APPDATA%\Claude\` on Windows |
-| Cursor         | Project-level `.cursor/mcp.json`                                                                                   |
+Merge the entry into `mcpServers` in `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows), then restart Claude Desktop.
 
-Merge the `skillmap` entry into your existing `mcpServers` object. Reload the MCP server or restart the client, then look for tools named after your agent and its skills.
-
-## VS Code and GitHub Copilot
-
-Run **MCP: Add Server** from the Command Palette and choose **Command (stdio)**. Set the launch command to the following, replacing the URL. Name the server `skillmap` and choose a Copilot configuration destination when prompted.
-
-```sh
-npx -y a2a-mcp-skillmap --a2a-url https://agent.example.com
+```json
+{
+  "mcpServers": {
+    "skillmap": {
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
+    }
+  }
+}
 ```
 
-For an editor-managed workspace that uses `.vscode/mcp.json`, merge the entry from the [VS Code example](../examples/mcp-clients/vscode.json) into its top-level `servers` object. See the [VS Code MCP setup guide](https://code.visualstudio.com/docs/agent-customization/mcp-servers) for current configuration destinations.
+## Claude Code
 
-## Configure multiple agents or authentication
+```bash
+claude mcp add --transport stdio skillmap -- \
+  npx -y a2a-mcp-skillmap --a2a-url https://agent.example.com
+```
 
-Save a bridge configuration like this one as `bridge.json`:
+On native Windows (not WSL), wrap `npx` in `cmd /c`:
+
+```bash
+claude mcp add --transport stdio skillmap -- cmd /c npx -y a2a-mcp-skillmap --a2a-url https://agent.example.com
+```
+
+Add `--scope project` to write the server to `.mcp.json` in the project. `claude mcp list` shows the registered servers; `/mcp` inside a session shows their status and tools. More in [`claude-code.md`](../examples/mcp-clients/claude-code.md).
+
+## Cursor
+
+Put the entry in `.cursor/mcp.json` in the project, or in `~/.cursor/mcp.json` for all projects.
+
+```json
+{
+  "mcpServers": {
+    "skillmap": {
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
+    }
+  }
+}
+```
+
+## VS Code
+
+Put the entry in `.vscode/mcp.json`. GitHub Copilot in VS Code uses the same file.
+
+```json
+{
+  "servers": {
+    "skillmap": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
+    }
+  }
+}
+```
+
+[`vscode.json`](../examples/mcp-clients/vscode.json) shows an `inputs` entry that makes VS Code ask for an agent token instead of storing it in the file.
+
+## Any other stdio client
+
+Every client that launches MCP servers needs the same two values:
+
+| Field     | Value                                                              |
+| --------- | ------------------------------------------------------------------ |
+| Command   | `npx`                                                              |
+| Arguments | `-y`, `a2a-mcp-skillmap`, `--a2a-url`, `https://agent.example.com` |
+
+An agent runtime that loads MCP servers from its own configuration uses the same command. [a2a-wrapper](https://github.com/shashikanth-gs/a2a-wrapper) generates it from its `subAgents` setting; see [the README](../README.md#as-the-mcp-server-of-a-wrapped-agent).
+
+## Streamable HTTP
+
+Start skillmap yourself and point the client at the endpoint:
+
+```bash
+npx -y a2a-mcp-skillmap --a2a-url http://127.0.0.1:4003 --transport http --port 3000
+```
+
+The endpoint is `http://127.0.0.1:3000/mcp`. In Claude Code:
+
+```bash
+claude mcp add --transport http skillmap http://127.0.0.1:3000/mcp
+```
+
+The listener accepts connections from the same machine only. For other machines, set a bind address, inbound authentication and the allowed host names as described in the [operator guide](operator-guide.md#authentication). [`http-client.md`](../examples/mcp-clients/http-client.md) shows the wire format with `curl`, including authentication and stateful sessions.
+
+## Several agents and tokens
+
+Put the agents in a JSON file and pass it with `--config` in place of `--a2a-url`.
 
 ```json
 {
   "agents": [
-    { "url": "https://research.example.com", "name": "research" },
+    { "name": "research", "url": "https://research.example.com" },
     {
-      "url": "https://compliance.example.com",
-      "name": "compliance",
-      "auth": { "mode": "bearer", "token": "${COMPLIANCE_API_TOKEN}" }
+      "name": "billing",
+      "url": "https://billing.example.com",
+      "auth": { "mode": "bearer", "token": "${BILLING_AGENT_TOKEN}" }
     }
   ]
 }
 ```
 
-Use `["-y", "a2a-mcp-skillmap", "--config", "/absolute/path/to/bridge.json"]` as the arguments to `npx`. Make sure the process that launches Skillmap has access to `COMPLIANCE_API_TOKEN`. The two agents produce distinct prefixes such as `research__search` and `compliance__review`. See [agent configuration and authentication](operator-guide.md#agent-configuration) for transport preferences and origin policy.
-
-## Streamable HTTP
-
-For a local HTTP client, start Skillmap yourself:
-
-```sh
-npx -y a2a-mcp-skillmap --a2a-url http://127.0.0.1:4003 --transport http --port 3000
+```json
+{
+  "mcpServers": {
+    "skillmap": {
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--config", "/absolute/path/to/bridge.json"],
+      "env": {
+        "BILLING_AGENT_TOKEN": "replace-with-agent-token"
+      }
+    }
+  }
+}
 ```
 
-In your client, choose **Streamable HTTP** and enter `http://127.0.0.1:3000/mcp`. For network deployments, configure authentication, the bind address, and the allowed Host and Origin values using the [operator guide](operator-guide.md#authentication).
+The tools are then named `research__<skillId>` and `billing__<skillId>`. The token is read from the environment that the client gives the server. All settings are in the [Configuration reference](config-reference.md).
 
-## Verify a source checkout
+## From a source checkout
 
-Use this path to test a local build before its npm version is published. From the repository root, run:
+To run a local build in place of the published package:
 
-```sh
+```bash
 npm ci
 npm run build
 npm install --prefix examples/sample-agent
 npm start --prefix examples/sample-agent
 ```
 
-Leave the sample agent running. In any local MCP client, use `node` as the command with these arguments. Replace the first argument with the absolute path to this checkout's compiled CLI.
+Leave the sample agent running. In the client, use `node` as the command and these arguments, with the absolute path of your checkout:
 
 ```json
 ["/absolute/path/to/a2a-mcp-skillmap/dist/cli/index.js", "--a2a-url", "http://127.0.0.1:4003"]
 ```
 
-For [MCP Inspector](https://github.com/modelcontextprotocol/inspector), start the Inspector using one of its supported Node.js versions, select **STDIO**, and enter the same command and arguments.
-
-1. Connect and list tools. Look for `sample-agent__current_time`, `sample-agent__slow_report`, and the shared task tools.
-2. Call `sample-agent__current_time` with `{"message":"What time is it?"}`.
-3. Check the text result for a UTC timestamp and the structured result for `sessionId`. The timestamp and session ID vary on each run.
+The tool list then holds `sample-agent__current_time`, `sample-agent__run_command`, `sample-agent__slow_report` and the four task tools. Call `sample-agent__current_time` with `{"message":"What time is it?"}`; the result carries a UTC timestamp and a `sessionId`.
 
 ## Troubleshooting
 
-| Symptom                                    | What to check                                                                                                                                                                                                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The client cannot start the bridge         | Run `node --version` and `npx --version` in the client's execution environment. For a source build, check that the absolute CLI path points to `dist/cli/index.js`.                                                                                  |
-| The bridge starts but my tools are missing | Check that the agent serves an Agent Card and advertises the expected skills. Read stderr for discovery errors. Some agents may come online after the bridge starts. Reload the tool list if your client doesn't react to list-change notifications. |
-| The stdio command waits in a terminal      | Start it through an MCP client. It reads protocol messages from stdin and writes diagnostic logs to stderr.                                                                                                                                          |
-| HTTP returns 401 or 403                    | Check the inbound auth header for 401. Check the bridge's Host and Origin allowlists for 403, including the hostname and port the client actually sends.                                                                                             |
-| The tool returned a `taskId`               | Call `task_status` or `task_result` using that ID. If the state is `input-required`, follow the [approval instructions](task-workflow.md#answer-a-paused-task).                                                                                      |
+[Troubleshooting](../README.md#troubleshooting) in the README lists the messages the CLI prints, with their causes and fixes. Two points are specific to clients:
 
-For persistent issues, use `--log-level debug` and include the correlation ID and relevant redacted log lines in the report.
+- **The client reports that the server failed to start.** Run the same command in a terminal. A configuration error is printed on stderr and the process exits; a working server prints nothing and waits for input.
+- **A token from `${NAME}` is reported as unset.** The variable must be in the environment of the server process. Set it in the `env` block of the client's server entry.
