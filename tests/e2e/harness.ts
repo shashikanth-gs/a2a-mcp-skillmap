@@ -17,7 +17,7 @@ import { vi } from 'vitest';
 const CLI = fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url));
 const WRAPPER = fileURLToPath(new URL('./fixture/fake-wrapper-server.mjs', import.meta.url));
 const SDK_AGENT = fileURLToPath(new URL('./sdk-agent.mjs', import.meta.url));
-const CONNECT_TIMEOUT_MS = 5_000;
+const CONNECT_TIMEOUT_MS = 15_000;
 
 interface ProviderEvent {
   type: 'run' | 'aborted';

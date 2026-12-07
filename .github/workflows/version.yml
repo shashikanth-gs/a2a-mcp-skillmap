@@ -11,6 +11,8 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  # Lets this workflow start CI for the release PR (see the last step).
+  actions: write
 
 jobs:
   version:
@@ -24,9 +26,19 @@ jobs:
           node-version: 24.x
       - run: npm ci
       - uses: changesets/action@v1
+        id: changesets
         with:
           version: npm run version-packages
           title: 'chore: version packages'
           commit: 'chore: version packages'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # A pull request opened with GITHUB_TOKEN does not trigger `pull_request`
+      # workflows, so the release PR would carry no checks. `workflow_dispatch`
+      # is exempt from that rule: start CI on the release branch explicitly.
+      # Its check runs attach to the branch head and show on the PR.
+      - name: Run CI on the release PR
+        if: steps.changesets.outputs.pullRequestNumber != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref changeset-release/main

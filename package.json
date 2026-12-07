@@ -42,7 +42,9 @@
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepublishOnly": "npm run clean && npm run build",
-    "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts"
+    "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts",
+    "test:pack": "npm run build && node scripts/pack-smoke.mjs",
+    "typecheck:examples": "tsc --noEmit -p examples/tsconfig.json"
   },
   "keywords": [
     "a2a",
