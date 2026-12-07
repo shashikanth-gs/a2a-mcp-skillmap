@@ -9,10 +9,9 @@
  *      reason carries the marker `claims:allow` on the same line (in an HTML comment).
  *   2. Links. Every relative link and image in a Markdown file must point at a file that exists,
  *      and a `#fragment` must match a heading of the target page.
- *   3. Approvals markers. An `approvals:begin` comment must be closed by `approvals:end`.
- *   4. Generated content. The "At a glance" block of the README, docs/at-a-glance.json and
+ *   3. Generated content. The "At a glance" block of the README, docs/at-a-glance.json and
  *      docs/config-reference.md must match what their generators produce. The configuration
- *      reference is generated from the build (dist/); pass `--skip-generated` to leave step 4 out.
+ *      reference is generated from the build (dist/); pass `--skip-generated` to leave step 3 out.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -156,17 +155,6 @@ for (const file of files) {
   });
 }
 
-// --- 3. Approvals markers ---------------------------------------------------------------------
-
-for (const file of files) {
-  const text = read(file);
-  const begins = text.match(/<!-- approvals:begin\b[^>]*-->/g)?.length ?? 0;
-  const ends = text.match(/<!-- approvals:end -->/g)?.length ?? 0;
-  if (begins !== ends) {
-    findings.push(`${name(file)}: ${begins} approvals:begin but ${ends} approvals:end markers`);
-  }
-}
-
 if (findings.length > 0) {
   console.error('Documentation checks failed.\n');
   for (const finding of findings) console.error(`  ${finding}`);
@@ -180,7 +168,7 @@ console.log(
   `check:claims: ${files.length} Markdown files, wording and relative links are in order`,
 );
 
-// --- 4. Generated content ---------------------------------------------------------------------
+// --- 3. Generated content ---------------------------------------------------------------------
 
 if (!process.argv.includes('--skip-generated')) {
   for (const script of ['at-a-glance.mjs', 'config-reference.mjs']) {

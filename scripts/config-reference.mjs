@@ -114,7 +114,7 @@ const KEYS = {
   },
   'http.stateful': {
     default: '`false`',
-    text: 'Keep MCP sessions (`Mcp-Session-Id`). Needed for `tools/list_changed` notifications and MCP elicitation over HTTP. Up to 256 sessions; an idle session ends after 30 minutes.',
+    text: 'Keep MCP sessions (`Mcp-Session-Id`). Needed for `tools/list_changed` notifications and for `approvals: "elicit"` over HTTP. Up to 256 sessions; an idle session ends after 30 minutes.',
   },
   'http.inboundAuth.mode': {
     env: 'A2A_MCP_INBOUND_AUTH_MODE',
@@ -138,6 +138,11 @@ const KEYS = {
     flag: '--fallback-tool',
     env: 'A2A_MCP_FALLBACK_TOOL',
     text: '`message` gives an agent whose card lists no skills one `{prefix}__message` tool. `none` gives it no tool.',
+  },
+  approvals: {
+    flag: '--approvals',
+    env: 'A2A_MCP_APPROVALS',
+    text: 'How a request for input from an agent reaches a person. `tool-result`: as the tool result, for the calling model to handle. `elicit`: through an MCP elicitation form when the client declares that capability and the call is still open (stdio or `http.stateful`); in every other case as the tool result. The bridge never answers on its own. See [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input).',
   },
   syncBudgetMs: {
     flag: '--sync-budget-ms',
@@ -183,7 +188,7 @@ const SECTIONS = [
   [
     'Results and tasks',
     'See [Tool results](tool-results.md) and [Tasks](task-workflow.md).',
-    ['responseMode', 'fallbackTool', 'syncBudgetMs', 'taskRetentionMs', 'maxTasks'],
+    ['responseMode', 'fallbackTool', 'approvals', 'syncBudgetMs', 'taskRetentionMs', 'maxTasks'],
   ],
   ['Logging', 'Logs are JSON lines on stderr.', ['logging']],
   [
@@ -348,7 +353,7 @@ A setting can come from three places. The higher one wins:
 2. an environment variable,
 3. the JSON file named by \`--config <path>\`.
 
-String values in the JSON file may contain \`\${NAME}\` or \`\${NAME:-default}\`. They are replaced from the environment when the bridge starts; an unset variable without a default stops start-up with exit code 2. Tokens and keys have no CLI flag: put them in the environment.
+String values in the JSON file may contain \`\${NAME}\` or \`\${NAME:-default}\`. They are replaced from the environment when the bridge starts; an unset variable without a default stops start-up with exit code 2. Write \`$\${\` for a literal \`\${\` in a value. Tokens and keys have no CLI flag: put them in the environment.
 
 A key with an empty "Default" cell has no default and may be left out.
 
