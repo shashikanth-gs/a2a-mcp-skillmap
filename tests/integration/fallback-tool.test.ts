@@ -15,10 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 const ZERO_SKILL_CARD = {
@@ -32,9 +29,7 @@ const ZERO_SKILL_CARD = {
   skills: [] as unknown[],
 };
 
-function baseConfig(
-  fallback: 'message' | 'none',
-): BridgeConfig {
+function baseConfig(fallback: 'message' | 'none'): BridgeConfig {
   return {
     agents: [{ url: 'http://localhost:4003', auth: { mode: 'none' } }],
     transport: 'stdio',
@@ -156,9 +151,7 @@ const TEXT_ONLY_CARD = {
   protocolVersion: '0.3.0',
   defaultInputModes: ['text/plain'],
   defaultOutputModes: ['text/plain'],
-  skills: [
-    { id: 'log-analysis', name: 'Log Analysis', description: 'Analyze logs' },
-  ],
+  skills: [{ id: 'log-analysis', name: 'Log Analysis', description: 'Analyze logs' }],
 };
 
 function textOnlyConfig(): BridgeConfig {
@@ -220,12 +213,14 @@ describe('text-only skill dispatch', () => {
     const dispatcher = new RecordingDispatcher();
     const schemaCard = {
       ...TEXT_ONLY_CARD,
-      skills: [{
-        id: 'structured',
-        name: 'Structured',
-        description: 'Has schema',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
-      }],
+      skills: [
+        {
+          id: 'structured',
+          name: 'Structured',
+          description: 'Has schema',
+          inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+        },
+      ],
     };
     const bridge = createBridge(textOnlyConfig(), {
       dispatcher,

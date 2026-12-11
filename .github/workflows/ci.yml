@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The version workflow starts this run for the Changesets release PR:
+  # pull requests opened with GITHUB_TOKEN do not trigger `pull_request`.
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-test:
@@ -13,7 +19,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: [20.x, 22.x, 24.x]
       fail-fast: false
 
     steps:
@@ -25,16 +31,31 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Install the wrapper fixture
+        run: npm --prefix tests/e2e/fixture ci
 
       - name: Lint (eslint + tsc --noEmit)
         run: npm run lint
 
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Type-check the examples
+        run: npm run typecheck:examples
+
+      - name: Check documentation claims and generated blocks
+        run: npm run check:claims
+
       - name: Run unit + property + integration tests with coverage
         run: npm run test:coverage
 
-      - name: Build
-        run: npm run build
+      - name: Run wrapper end-to-end tests (build + CLI)
+        run: npm run test:e2e
 
       - name: Verify CLI binary
         run: node ./dist/cli/index.js --help
+
+      - name: Check the production dependency audit
+        run: npm audit --omit=dev

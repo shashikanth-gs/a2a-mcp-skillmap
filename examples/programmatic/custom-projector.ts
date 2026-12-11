@@ -1,60 +1,54 @@
 /**
- * Replace the default ResponseProjector with a custom implementation.
+ * Extend the default ResponseProjector with your own result shaping.
  *
- * Use case: your MCP client prefers a specific envelope shape — e.g., it
- * wants every response wrapped in `{ ok, data }`. Implement the
- * `ResponseProjector` interface and pass it to `createBridge()`.
+ * Use case: your MCP client wants to correlate every tool result with the
+ * bridge's logs. The projector below keeps the standard result — the answer
+ * in `content` and in `structuredContent.text` — and adds the tool name and
+ * the correlation ID to `structuredContent`.
  *
- * Run: `npx tsx examples/programmatic/custom-projector.ts`
+ * Start the sample agent (`examples/sample-agent`), then run:
+ *   npx tsx examples/programmatic/custom-projector.ts
+ *
+ * In your own project, import from `a2a-mcp-skillmap` instead of
+ * `../../src/index.js`.
  */
 
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   createBridge,
-  DefaultA2ADispatcher,
   createStdioAdapter,
-  type BridgeConfig,
+  DefaultA2ADispatcher,
+  DefaultResponseProjector,
+  validateConfig,
   type CanonicalResult,
   type ProjectionContext,
   type ResponseProjector,
 } from '../../src/index.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
-class WrappedProjector implements ResponseProjector {
-  project(result: CanonicalResult, ctx: ProjectionContext): CallToolResult {
+class CorrelatedProjector implements ResponseProjector {
+  private readonly base = new DefaultResponseProjector();
+
+  project(result: CanonicalResult, context: ProjectionContext): CallToolResult {
+    // Delegate first so every response mode keeps its standard shape.
+    const projected = this.base.project(result, context);
     return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            ok: result.status === 'success',
-            tool: ctx.toolName,
-            correlationId: ctx.correlationId,
-            data: result.artifacts,
-            taskId: result.taskId,
-          }),
-        },
-      ],
+      ...projected,
       structuredContent: {
-        ok: result.status === 'success',
-        data: result.artifacts,
+        ...projected.structuredContent,
+        tool: context.toolName,
+        correlationId: context.correlationId,
       },
     };
   }
 }
 
-const config: BridgeConfig = {
-  agents: [{ url: 'https://agent.example.com', auth: { mode: 'none' } }],
-  transport: 'stdio',
-  responseMode: 'structured',
-  syncBudgetMs: 30000,
-  taskRetentionMs: 3_600_000,
-  retry: { maxAttempts: 3, initialDelayMs: 500 },
-  logging: { level: 'info' },
-};
+const config = validateConfig({
+  agents: [{ url: process.env['A2A_URL'] ?? 'http://127.0.0.1:4003' }],
+});
 
 const bridge = createBridge(config, {
   dispatcher: new DefaultA2ADispatcher(),
-  projector: new WrappedProjector(),
+  projector: new CorrelatedProjector(),
 });
 
 await bridge.start();

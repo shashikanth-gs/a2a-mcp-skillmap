@@ -12,13 +12,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export type Command = 'date' | 'uptime' | 'whoami' | 'hostname' | 'pwd';
-export const SUPPORTED_COMMANDS: Command[] = [
-  'date',
-  'uptime',
-  'whoami',
-  'hostname',
-  'pwd',
-];
+export const SUPPORTED_COMMANDS: Command[] = ['date', 'uptime', 'whoami', 'hostname', 'pwd'];
 
 interface CommandSpec {
   argv: string[];
@@ -67,16 +61,25 @@ export async function runCommand(cmd: Command): Promise<string> {
   return stdout.trim();
 }
 
-/** Skill 3 — streaming task: yields progress events as strings. */
+const STEP_PAUSE_MS = 250;
+const pause = () => new Promise((resolve) => setTimeout(resolve, STEP_PAUSE_MS));
+
+/**
+ * Skill 3 — streaming task: yields one progress line per step, then returns
+ * the report. The pause after each step keeps the working states visible to
+ * a client; the whole run takes about one second.
+ */
 export async function* slowReport(): AsyncGenerator<string, string, void> {
   yield 'collecting system info';
-  const who = (await runCommand('whoami')).split('\n')[0] ?? '';
+  await pause();
+  const who = (await runCommand('whoami')).split('\n')[0]?.trim() ?? '';
   yield `identified user: ${who}`;
-  const host = (await runCommand('hostname')).split('\n')[0] ?? '';
+  await pause();
+  const host = (await runCommand('hostname')).split('\n')[0]?.trim() ?? '';
   yield `identified host: ${host}`;
+  await pause();
   const now = currentTime();
   yield `capturing timestamp: ${now}`;
-  // Tiny deliberate pause so the client can see the intermediate states.
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await pause();
   return `report: ${who}@${host} at ${now}`;
 }

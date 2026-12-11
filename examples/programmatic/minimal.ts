@@ -1,32 +1,31 @@
 /**
  * Minimal programmatic bridge — stdio transport, one agent, no auth.
  *
- * Run: `npx tsx examples/programmatic/minimal.ts`
+ * Start the sample agent (`examples/sample-agent`), then run:
+ *   npx tsx examples/programmatic/minimal.ts
+ *
+ * `A2A_URL` selects another agent. In your own project, import from
+ * `a2a-mcp-skillmap` instead of `../../src/index.js`.
  */
 
 import {
   createBridge,
-  DefaultA2ADispatcher,
   createStdioAdapter,
-  type BridgeConfig,
+  DefaultA2ADispatcher,
+  validateConfig,
 } from '../../src/index.js';
 
-const config: BridgeConfig = {
-  agents: [
-    { url: 'https://agent.example.com', auth: { mode: 'none' } },
-  ],
-  transport: 'stdio',
-  responseMode: 'structured',
-  syncBudgetMs: 30000,
-  taskRetentionMs: 3_600_000,
-  retry: { maxAttempts: 3, initialDelayMs: 500 },
-  logging: { level: 'info' },
-};
+// `validateConfig` checks the input and fills in every default, so only the
+// agent list is required.
+const config = validateConfig({
+  agents: [{ url: process.env['A2A_URL'] ?? 'http://127.0.0.1:4003' }],
+});
 
 const bridge = createBridge(config, {
   dispatcher: new DefaultA2ADispatcher(),
 });
 
+// Fetches each agent card and builds the MCP tool list.
 await bridge.start();
 
 const stdio = createStdioAdapter(bridge.engine);

@@ -1,27 +1,26 @@
 {
-  "_comment": "VS Code MCP extension settings. Add to .vscode/mcp.json or user settings depending on the extension in use.",
-
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "agent-api-token",
+      "description": "Token for the A2A agent",
+      "password": true
+    }
+  ],
   "servers": {
-    "a2a-skillmap": {
+    "skillmap": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--a2a-url",
-        "https://agent.example.com"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
     },
 
-    "a2a-skillmap-config": {
+    "skillmap-config": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "-y",
-        "a2a-mcp-skillmap",
-        "--config",
-        "${workspaceFolder}/bridge.json"
-      ]
+      "args": ["-y", "a2a-mcp-skillmap", "--config", "${workspaceFolder}/bridge.json"],
+      "env": {
+        "AGENT_API_TOKEN": "${input:agent-api-token}"
+      }
     }
   }
 }

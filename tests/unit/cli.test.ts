@@ -4,17 +4,9 @@ import { buildProgram } from '../../src/cli/index.js';
 describe('CLI argument parsing', () => {
   it('parses repeatable --a2a-url', () => {
     const program = buildProgram();
-    program.parse(
-      [
-        'node',
-        'cli',
-        '--a2a-url',
-        'https://a.com',
-        '--a2a-url',
-        'https://b.com',
-      ],
-      { from: 'node' },
-    );
+    program.parse(['node', 'cli', '--a2a-url', 'https://a.com', '--a2a-url', 'https://b.com'], {
+      from: 'node',
+    });
     const opts = program.opts<{ a2aUrl: string[] }>();
     expect(opts.a2aUrl).toEqual(['https://a.com', 'https://b.com']);
   });

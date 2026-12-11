@@ -18,6 +18,7 @@ import type {
 } from '../types/index.js';
 import type { BridgeConfig } from '../config/schema.js';
 import { AgentRegistry } from './registry.js';
+import { createLogger } from './logger.js';
 import { ToolGenerator } from './tool-generator.js';
 import { TaskManager, type A2ACanceller } from './task-manager.js';
 import { BridgeEngine } from './engine.js';
@@ -53,10 +54,8 @@ export interface CreateBridgeOptions {
 // Factory
 // ---------------------------------------------------------------------------
 
-export function createBridge(
-  config: BridgeConfig,
-  options: CreateBridgeOptions,
-): BridgeInstance {
+export function createBridge(config: BridgeConfig, options: CreateBridgeOptions): BridgeInstance {
+  options.dispatcher.configureAgents?.(config.agents);
   // Build auth providers from agent configs unless overridden.
   const authProviders =
     options.authProviders ??
@@ -67,11 +66,10 @@ export function createBridge(
           {
             mode: a.auth.mode,
             ...(a.auth.token !== undefined ? { token: a.auth.token } : {}),
-            ...(a.auth.headerName !== undefined
-              ? { headerName: a.auth.headerName }
-              : {}),
+            ...(a.auth.headerName !== undefined ? { headerName: a.auth.headerName } : {}),
           },
           a.url,
+          a.headers,
         ),
       ]),
     );
@@ -79,11 +77,12 @@ export function createBridge(
   const registryStore = options.registryStore ?? new MemoryRegistryStore();
   const taskStore = options.taskStore ?? new MemoryTaskStore();
 
+  const logger = createLogger({ level: config.logging.level, destination: process.stderr });
   const registry = new AgentRegistry({
-    ...(options.agentResolver !== undefined
-      ? { resolver: options.agentResolver }
-      : {}),
+    resolver: options.agentResolver ?? new AgentResolver({ logger }),
     store: registryStore,
+    requireAll: config.requireAllAgents,
+    logger,
     retry: {
       maxAttempts: config.retry.maxAttempts,
       initialDelayMs: config.retry.initialDelayMs,
@@ -98,6 +97,7 @@ export function createBridge(
   const taskManager = new TaskManager({
     store: taskStore,
     retentionMs: config.taskRetentionMs,
+    maxTasks: config.maxTasks,
     ...(options.canceller !== undefined ? { canceller: options.canceller } : {}),
   });
 
@@ -109,9 +109,11 @@ export function createBridge(
     ...(options.projector !== undefined ? { projector: options.projector } : {}),
     responseMode: config.responseMode,
     syncBudgetMs: config.syncBudgetMs,
+    cardRefreshMs: config.cardRefreshMs,
     agentConfigs: config.agents,
     authProviders,
     fallbackTool: config.fallbackTool,
+    logger: createLogger({ level: config.logging.level, destination: process.stderr }),
   });
 
   return {

@@ -64,9 +64,7 @@ function truncateWithHash(name: string, maxLen: number): string {
 // ---------------------------------------------------------------------------
 
 export class DefaultToolNamingStrategy implements ToolNamingStrategy {
-  constructor(
-    public readonly maxLength: number = MAX_MCP_TOOL_NAME_LENGTH,
-  ) {}
+  constructor(public readonly maxLength: number = MAX_MCP_TOOL_NAME_LENGTH) {}
 
   deriveName(agentId: string, skillId: string): string {
     const agent = safeSegment(String(agentId ?? ''));
@@ -80,11 +78,7 @@ export class DefaultToolNamingStrategy implements ToolNamingStrategy {
    * Used by `ToolGenerator` when two distinct agents share an agentId+skillId
    * post-sanitization.
    */
-  deriveNameWithNamespace(
-    agentUrl: string,
-    agentId: string,
-    skillId: string,
-  ): string {
+  deriveNameWithNamespace(agentUrl: string, agentId: string, skillId: string): string {
     const ns = `ns${shortHash(agentUrl)}`;
     const agent = safeSegment(String(agentId ?? ''));
     const skill = safeSegment(String(skillId ?? ''));

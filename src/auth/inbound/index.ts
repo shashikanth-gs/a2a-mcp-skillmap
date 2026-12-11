@@ -7,10 +7,8 @@
  * @module auth/inbound
  */
 
-import type {
-  InboundAuthProvider,
-  IncomingRequest,
-} from '../../types/index.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { InboundAuthProvider, IncomingRequest } from '../../types/index.js';
 
 const REDACTED = '[REDACTED]';
 
@@ -18,13 +16,8 @@ const REDACTED = '[REDACTED]';
 // Helpers
 // ---------------------------------------------------------------------------
 
-function headerValue(
-  req: IncomingRequest,
-  name: string,
-): string | undefined {
-  const key = Object.keys(req.headers).find(
-    (k) => k.toLowerCase() === name.toLowerCase(),
-  );
+function headerValue(req: IncomingRequest, name: string): string | undefined {
+  const key = Object.keys(req.headers).find((k) => k.toLowerCase() === name.toLowerCase());
   if (!key) return undefined;
   const v = req.headers[key];
   if (Array.isArray(v)) return v[0];
@@ -126,30 +119,22 @@ export class InboundAuthMisconfiguredError extends Error {
   }
 }
 
-export function createInboundAuth(
-  config: InboundAuthConfig,
-): InboundAuthProvider {
+export function createInboundAuth(config: InboundAuthConfig): InboundAuthProvider {
   switch (config.mode) {
     case 'none':
       return new NoopInboundAuth();
     case 'bearer':
       if (!config.token) {
-        throw new InboundAuthMisconfiguredError(
-          'inbound auth mode=bearer requires token',
-        );
+        throw new InboundAuthMisconfiguredError('inbound auth mode=bearer requires token');
       }
       return new BearerInboundAuth({ token: config.token });
     case 'api_key':
       if (!config.token) {
-        throw new InboundAuthMisconfiguredError(
-          'inbound auth mode=api_key requires token',
-        );
+        throw new InboundAuthMisconfiguredError('inbound auth mode=api_key requires token');
       }
       return new ApiKeyInboundAuth({
         token: config.token,
-        ...(config.headerName !== undefined
-          ? { headerName: config.headerName }
-          : {}),
+        ...(config.headerName !== undefined ? { headerName: config.headerName } : {}),
       });
     /* c8 ignore next 2 -- exhaustive */
     default:
@@ -163,12 +148,11 @@ export function createInboundAuth(
 // Utilities
 // ---------------------------------------------------------------------------
 
-/** Constant-time string comparison to avoid timing oracles. */
+/**
+ * Constant-time comparison. Both values are hashed first, so neither the
+ * content nor the length of the expected token influences the timing.
+ */
 function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return result === 0;
+  const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+  return timingSafeEqual(digest(a), digest(b));
 }

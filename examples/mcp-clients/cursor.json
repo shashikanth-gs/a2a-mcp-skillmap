@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "skillmap": {
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--a2a-url", "https://agent.example.com"]
+    },
+
+    "skillmap-config": {
+      "command": "npx",
+      "args": ["-y", "a2a-mcp-skillmap", "--config", "/absolute/path/to/bridge.json"],
+      "env": {
+        "AGENT_API_TOKEN": "replace-with-agent-token"
+      }
+    }
+  }
+}
