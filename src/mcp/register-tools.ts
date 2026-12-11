@@ -78,9 +78,15 @@ export function registerBridgeTools(
         const progressToken = (extra?._meta as { progressToken?: unknown } | undefined)
           ?.progressToken;
         let progress = 0;
+        // A progress notification that reaches the client after the tool
+        // result refers to a token the client has already released, and the
+        // SDK reports it as a protocol error. Background stream events can
+        // still arrive after the call settles, so drop them once it has.
+        let settled = false;
         const onProgress =
           typeof progressToken === 'number' || typeof progressToken === 'string'
             ? (message: string) => {
+                if (settled) return;
                 void extra
                   ?.sendNotification?.({
                     method: 'notifications/progress',
@@ -90,21 +96,25 @@ export function registerBridgeTools(
               }
             : undefined;
         return runWithInboundTrace(trace, async () => {
-          const result = await engine.callTool(decl.name, record, {
-            signal: extra?.signal,
-            onProgress,
-          });
-          if (options.elicitation && extra?.requestId !== undefined) {
-            return elicitTaskInput(
-              server,
-              engine,
-              result,
-              extra.requestId,
-              extra.signal,
+          try {
+            const result = await engine.callTool(decl.name, record, {
+              signal: extra?.signal,
               onProgress,
-            );
+            });
+            if (options.elicitation && extra?.requestId !== undefined) {
+              return await elicitTaskInput(
+                server,
+                engine,
+                result,
+                extra.requestId,
+                extra.signal,
+                onProgress,
+              );
+            }
+            return result;
+          } finally {
+            settled = true;
           }
-          return result;
         });
       },
     );
