@@ -1,198 +1,104 @@
 name: Publish to npm
 
-# Two ways this workflow publishes:
-#
-#   1. A GitHub Release is published. The release tag MUST match the version
-#      in package.json (e.g., v0.2.0). Best for marketing-shape minor/major
-#      releases where you want curated release notes.
-#
-#   2. A commit lands on `main` that bumps the `version` field in package.json.
-#      Best for patch / bug-fix releases where the CHANGELOG entry is enough
-#      and a manual Release would be ceremony for ceremony's sake. The job
-#      auto-creates the matching git tag and a "generate-notes" GitHub Release
-#      after a successful publish.
-#
-# Branch safety: the push trigger is restricted to `main`. Pushes to feature
-# branches, PR branches, or forks never publish.
-#
-# Prerequisites (set once per repo):
-#   - Secret   NPM_TOKEN          — npm "automation" access token with publish rights.
-#   - Variable ENABLE_NPM_PUBLISH — set to "true" to enable publishing.
-#
-# Until both are set, the publish job short-circuits with a clear message
-# so a Release created on a private/not-yet-configured repo still produces
-# a helpful log instead of a cryptic authentication failure.
-
 on:
-  release:
-    types: [published]
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'package.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
 
 jobs:
-  # -------------------------------------------------------------------------
-  # 1. Decide whether this event should publish, and to what version.
-  # -------------------------------------------------------------------------
-  detect:
-    name: Detect publish intent
+  verify:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
-      should_publish: ${{ steps.decide.outputs.should_publish }}
-      version: ${{ steps.decide.outputs.version }}
-      tag: ${{ steps.decide.outputs.tag }}
-      via: ${{ steps.decide.outputs.via }}
+      ready: ${{ steps.registry.outputs.ready }}
+      version: ${{ steps.registry.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # We need HEAD~1 to diff package.json on the push path.
-          fetch-depth: 2
-
-      - id: decide
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: Check release version
+        id: registry
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          TAG="v${PKG_VERSION}"
-
-          if [ "$EVENT_NAME" = "release" ]; then
-            if [ "$RELEASE_TAG" != "$TAG" ]; then
-              echo "::error::Release tag $RELEASE_TAG does not match package.json version $TAG"
-              echo "Bump package.json (and CHANGELOG) before cutting the release."
-              exit 1
-            fi
-            echo "should_publish=true" >> "$GITHUB_OUTPUT"
-            echo "version=$PKG_VERSION"  >> "$GITHUB_OUTPUT"
-            echo "tag=$TAG"               >> "$GITHUB_OUTPUT"
-            echo "via=release"            >> "$GITHUB_OUTPUT"
-            exit 0
+          shopt -s nullglob
+          for file in .changeset/*.md; do
+            [[ "$file" == ".changeset/README.md" ]] || exit 0
+          done
+          version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').name")
+          versions=$(npm view "$name" versions --json --registry=https://registry.npmjs.org)
+          if jq -e --arg version "$version" 'index($version) != null' <<< "$versions" >/dev/null; then
+            [[ "$(npm view "$name@$version" gitHead)" == "$RELEASE_SHA" ]] || exit 0
+            if gh release view "v$version" >/dev/null 2>&1; then exit 0; fi
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - if: steps.registry.outputs.ready == 'true'
+        run: npm ci
+      - if: steps.registry.outputs.ready == 'true'
+        run: npm run build
+      - if: steps.registry.outputs.ready == 'true'
+        run: npm pack --dry-run
 
-          # push-to-main path: only publish when the version field actually changed.
-          PREV_VERSION="$(git show HEAD~1:package.json 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version" || echo '')"
-          if [ "$PREV_VERSION" = "$PKG_VERSION" ]; then
-            echo "package.json version unchanged ($PKG_VERSION). Skipping publish."
-            echo "should_publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Refuse to clobber an existing tag (e.g., someone hand-tagged earlier).
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "::error::Tag $TAG already exists; refusing to republish."
-            exit 1
-          fi
-
-          echo "Detected version bump: ${PREV_VERSION:-<none>} -> $PKG_VERSION"
-          echo "should_publish=true" >> "$GITHUB_OUTPUT"
-          echo "version=$PKG_VERSION"  >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG"               >> "$GITHUB_OUTPUT"
-          echo "via=push"               >> "$GITHUB_OUTPUT"
-
-  # -------------------------------------------------------------------------
-  # 2. Lint + type-check + test + build (gate before any registry write).
-  # -------------------------------------------------------------------------
-  verify:
-    name: Lint, type-check, test
-    needs: detect
-    if: needs.detect.outputs.should_publish == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20.x
-
-      - run: npm install
-      - run: npm run lint
-      - run: npm run test:coverage
-      - run: npm run build
-
-  # -------------------------------------------------------------------------
-  # 3. Publish to npm. On the push path, also tag and create a GitHub Release.
-  # -------------------------------------------------------------------------
   publish:
-    name: Publish to npm registry
+    needs: verify
+    if: needs.verify.outputs.ready == 'true' && vars.ENABLE_OIDC_RELEASE == 'true'
+    environment: release
     runs-on: ubuntu-latest
-    needs: [detect, verify]
-    if: needs.detect.outputs.should_publish == 'true' && vars.ENABLE_NPM_PUBLISH == 'true'
     permissions:
-      # `contents: write` is needed only on the push path, to create the tag
-      # and the auto-generated Release. The release path already has both.
       contents: write
-      id-token: write # required for npm provenance
-
+      id-token: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Preflight — require NPM_TOKEN
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "::error::ENABLE_NPM_PUBLISH is true but the NPM_TOKEN secret is empty."
-            echo "Add an npm automation token at Settings → Secrets and variables → Actions."
-            exit 1
-          fi
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
           registry-url: https://registry.npmjs.org
-
-      - run: npm install
-
-      - name: Refuse to republish an existing version
+      - run: npm install --global npm@11
+      - run: npm ci
+      - name: Confirm CI tested the current main revision
         env:
-          VERSION: ${{ needs.detect.outputs.version }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+      - name: Publish verified package version
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          PKG_NAME="$(node -p "require('./package.json').name")"
-          if npm view "${PKG_NAME}@${VERSION}" version >/dev/null 2>&1; then
-            echo "::error::${PKG_NAME}@${VERSION} is already published to npm."
-            echo "Bump package.json again and re-push."
-            exit 1
+          version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').name")
+          versions=$(npm view "$name" versions --json)
+          if jq -e --arg version "$version" 'index($version) != null' <<< "$versions" >/dev/null; then
+            test "$(npm view "$name@$version" gitHead)" = "$RELEASE_SHA"
+          else
+            npm publish --access public --provenance
           fi
-
-      # `npm publish` runs prepublishOnly, which executes `npm run build`
-      # and ships the full compiled output (source maps + declaration maps
-      # included — this is an open-source package).
-      - name: Publish
-        run: npm publish --access public --provenance
+      - name: Create the GitHub release
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      # Only on the push path — the release path was triggered BY a Release,
-      # so the tag and Release already exist.
-      - name: Tag and create GitHub Release
-        if: needs.detect.outputs.via == 'push'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.detect.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          set -euo pipefail
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$TAG"
-          git push origin "$TAG"
-          gh release create "$TAG" --title "$TAG" --generate-notes
-
-  # -------------------------------------------------------------------------
-  # Helpful "did nothing on purpose" log when publishing is gated off.
-  # -------------------------------------------------------------------------
-  skipped:
-    name: Publish skipped (not enabled)
-    runs-on: ubuntu-latest
-    needs: [detect, verify]
-    if: needs.detect.outputs.should_publish == 'true' && vars.ENABLE_NPM_PUBLISH != 'true'
-    steps:
-      - run: |
-          echo "npm publish is disabled for this repo."
-          echo "To enable: add the ENABLE_NPM_PUBLISH repo variable with value 'true',"
-          echo "and add the NPM_TOKEN secret (npm automation token)."
-          echo "Both live under Settings → Secrets and variables → Actions."
+          if ! gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
+            gh release create "v$RELEASE_VERSION" --target "$RELEASE_SHA" --title "v$RELEASE_VERSION" --generate-notes
+          fi

@@ -1,37 +1,47 @@
 /**
- * Swap the default MemoryTaskStore for a persistent backend.
+ * Swap the default MemoryTaskStore for your own backend.
  *
- * This example uses a contrived file-based store to keep the example
- * self-contained; in production you'd back this with Redis, SQLite, or
+ * The store below keeps tasks in memory and writes every change to a JSON
+ * file, which keeps the example self-contained. It shows the five methods a
+ * `TaskStore` implements; in production, back them with Redis, SQLite, or
  * whatever durable store your deployment already runs.
  *
- * Run: `npx tsx examples/programmatic/custom-storage.ts`
+ * Start the sample agent (`examples/sample-agent`), then run:
+ *   npx tsx examples/programmatic/custom-storage.ts
+ *
+ * `TASKS_FILE` sets the file (default `./tasks.json`). The sync budget is
+ * 300 ms here, so `sample-agent__slow_report` returns a task handle and the
+ * task appears in the file. A bridge restarted with the same file answers
+ * `task_status` for a task that completed before the restart.
+ *
+ * In your own project, import from `a2a-mcp-skillmap` instead of
+ * `../../src/index.js`.
  */
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   createBridge,
-  DefaultA2ADispatcher,
   createStdioAdapter,
-  type BridgeConfig,
+  DefaultA2ADispatcher,
+  validateConfig,
   type BridgeTask,
   type TaskFilter,
   type TaskStore,
 } from '../../src/index.js';
 
-/** Contrived file-backed TaskStore — illustrates the interface, not production. */
+/** File-backed TaskStore. Every method is synchronous, as the interface requires. */
 class FileTaskStore implements TaskStore {
   private readonly tasks = new Map<string, BridgeTask>();
 
   constructor(private readonly path: string) {
     if (existsSync(path)) {
-      const data = JSON.parse(readFileSync(path, 'utf-8')) as BridgeTask[];
-      for (const t of data) this.tasks.set(t.taskId, t);
+      const saved = JSON.parse(readFileSync(path, 'utf-8')) as BridgeTask[];
+      for (const task of saved) this.tasks.set(task.taskId, task);
     }
   }
 
   private persist(): void {
-    writeFileSync(this.path, JSON.stringify([...this.tasks.values()]));
+    writeFileSync(this.path, JSON.stringify([...this.tasks.values()], null, 2));
   }
 
   put(task: BridgeTask): void {
@@ -59,28 +69,23 @@ class FileTaskStore implements TaskStore {
   list(filter?: TaskFilter): BridgeTask[] {
     const all = [...this.tasks.values()];
     if (!filter) return all;
-    return all.filter((t) => {
-      if (filter.state !== undefined && t.state !== filter.state) return false;
-      if (filter.agentUrl !== undefined && t.agentUrl !== filter.agentUrl) return false;
-      if (filter.skillId !== undefined && t.skillId !== filter.skillId) return false;
+    return all.filter((task) => {
+      if (filter.state !== undefined && task.state !== filter.state) return false;
+      if (filter.agentUrl !== undefined && task.agentUrl !== filter.agentUrl) return false;
+      if (filter.skillId !== undefined && task.skillId !== filter.skillId) return false;
       return true;
     });
   }
 }
 
-const config: BridgeConfig = {
-  agents: [{ url: 'https://agent.example.com', auth: { mode: 'none' } }],
-  transport: 'stdio',
-  responseMode: 'structured',
-  syncBudgetMs: 30000,
-  taskRetentionMs: 3_600_000,
-  retry: { maxAttempts: 3, initialDelayMs: 500 },
-  logging: { level: 'info' },
-};
+const config = validateConfig({
+  agents: [{ url: process.env['A2A_URL'] ?? 'http://127.0.0.1:4003' }],
+  syncBudgetMs: 300,
+});
 
 const bridge = createBridge(config, {
   dispatcher: new DefaultA2ADispatcher(),
-  taskStore: new FileTaskStore('./tasks.json'),
+  taskStore: new FileTaskStore(process.env['TASKS_FILE'] ?? './tasks.json'),
 });
 
 await bridge.start();

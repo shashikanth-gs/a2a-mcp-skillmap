@@ -51,9 +51,7 @@ class CountingDispatcher implements A2ADispatcher {
 
 const LOOKUP: SkillLookup = {
   find: (s) =>
-    s.agentUrl === SOURCE.agentUrl &&
-    s.agentId === SOURCE.agentId &&
-    s.skillId === SOURCE.skillId
+    s.agentUrl === SOURCE.agentUrl && s.agentId === SOURCE.agentId && s.skillId === SOURCE.skillId
       ? { skill: SKILL, inputSchema: INPUT_SCHEMA }
       : undefined,
   authFor: () => undefined,
@@ -88,11 +86,7 @@ describe('Property 6: Input Validation Gate', () => {
           taskManager: new TaskManager(),
         });
 
-        const outcome = await runtime.invoke(
-          SOURCE,
-          args as Record<string, unknown>,
-          CONTEXT,
-        );
+        const outcome = await runtime.invoke(SOURCE, args as Record<string, unknown>, CONTEXT);
         expect(outcome.kind).toBe('error');
         if (outcome.kind === 'error') {
           expect(outcome.error.code).toBe('VALIDATION_FAILED');

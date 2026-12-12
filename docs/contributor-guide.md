@@ -1,71 +1,68 @@
-# Contributor Guide
+# Contributor guide
 
-## Development setup
+## Set up
 
 ```bash
-git clone <repo>
+git clone https://github.com/shashikanth-gs/a2a-mcp-skillmap.git
 cd a2a-mcp-skillmap
-npm install
+npm ci
 ```
 
-Everything runs in Node.js (≥ 20). No external services are required; tests use stub dispatchers and the in-memory storage backends.
+Node.js 20 or later. No account, key or external service is needed for any test.
 
-## Workflow
+## Commands
 
-```bash
-npm run test            # vitest (unit + property + integration)
-npm run test:coverage   # with v8 coverage report
-npm run lint            # eslint + tsc --noEmit
-npm run format          # prettier write
-npm run build           # tsc → dist/
-```
+| Command                      | What it does                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run build`              | Compiles `src/` to `dist/` with `tsc`                                                                                                   |
+| `npm test`                   | Unit, property and integration tests (vitest). No network                                                                               |
+| `npm run test:coverage`      | The same with coverage. Thresholds: 82 % statements, 70 % branches, 85 % statements for the four core files named in `vitest.config.ts` |
+| `npm run test:e2e`           | Builds, then runs the end-to-end suite against real A2A servers on loopback. See [its README](../tests/e2e/README.md)                   |
+| `npm run test:pack`          | Builds, packs the npm tarball, installs it into an empty project and calls a tool through it                                            |
+| `npm run lint`               | ESLint and `tsc --noEmit`                                                                                                               |
+| `npm run format:check`       | Prettier                                                                                                                                |
+| `npm run typecheck:examples` | Type-checks `examples/programmatic` and the sample agent                                                                                |
+| `npm run check:claims`       | Builds, then checks documentation wording, links and generated content                                                                  |
+| `npm run docs:generate`      | Builds, then regenerates the README "At a glance" block, `docs/at-a-glance.json` and `docs/config-reference.md`                         |
 
-Before opening a PR, run `npm run lint && npm run test:coverage` and ensure coverage meets the thresholds (statements ≥ 85%, branches ≥ 80%).
+Before a pull request: `npm run lint && npm run format:check && npm run check:claims && npm run test:coverage && npm run test:e2e`. The end-to-end suite needs its fixture once: `npm --prefix tests/e2e/fixture ci`.
 
-## Commit convention
+## Layout
 
-We follow [Conventional Commits](https://www.conventionalcommits.org/):
+| Path                                                | Contents                                                                            |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `src/a2a`                                           | A2A client side: card discovery, endpoint policy, sending, streaming, polling       |
+| `src/core`                                          | The engine: registry, tool naming, invocation, tasks, result projection, tracing    |
+| `src/mcp`                                           | MCP server side: stdio and Streamable HTTP adapters, tool registration, elicitation |
+| `src/config`                                        | The configuration schema and loader                                                 |
+| `src/auth`                                          | Inbound and outbound credentials                                                    |
+| `src/types`                                         | The shared types. Everything else converts to and from these                        |
+| `tests/unit`, `tests/property`, `tests/integration` | Tests without network                                                               |
+| `tests/e2e`                                         | Tests that start the built CLI and real A2A servers                                 |
+| `scripts`                                           | The packed-tarball check and the documentation generators and checks                |
 
-- `feat: …` — new user-facing capability
-- `fix: …` — bug fix
-- `docs: …` — documentation only
-- `refactor: …` — internal change without behavior diff
-- `test: …` — tests only
-- `chore: …` — tooling / deps / ignore files
-- `perf: …` — measurable performance improvement
+The engine (`src/core/engine.ts`) knows nothing about stdio or HTTP, and nothing about any particular A2A server. Keep it that way: behaviour that only one agent product needs does not belong in this repository.
 
-Breaking changes: add `BREAKING CHANGE:` footer or `!` after type (`feat!:`). A change to `ToolNamingStrategy.deriveName()` output MUST be a `major` release.
+## Writing documentation
 
-## Review process
+- State what the code does and what a test or CI job shows. Something that is still open goes on [Compatibility](compatibility.md), written as a fact, and nowhere else. `npm run check:claims` enforces the wording; a line that needs a flagged phrase for another reason carries the marker `claims:allow` in an HTML comment.
+- Every command, config snippet and error message in the docs is one that was run. Config snippets must pass `validateConfig`.
+- Do not edit generated content by hand: the "At a glance" block of the README (`scripts/at-a-glance.mjs`) and `docs/config-reference.md` (`scripts/config-reference.mjs`). A new configuration key needs a description in `scripts/config-reference.mjs`; the check fails until it has one.
+- The flow for requests for input is described once, in [When an agent asks for input](task-workflow.md#when-an-agent-asks-for-input). Other pages give a short summary and link there. What was run with real MCP hosts is stated on [Compatibility](compatibility.md) only.
+- A change to a tool name, a tool input, the result shape, an error code, a flag, a config key or a default is a change to the public contract. Update [Tool results](tool-results.md), the [API reference](api-reference.md) or the [CLI reference](cli-reference.md) in the same pull request.
 
-Every PR requires:
-1. One approving review from a maintainer.
-2. Passing CI: lint + unit + property + integration + coverage gate.
-3. No unreviewed public-API changes — update `docs/api-reference.md` in the same PR.
+## Commits and pull requests
 
-## Release process
+[Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `chore:`. Mark a breaking change with `!` after the type or a `BREAKING CHANGE:` footer.
 
-- Releases are cut from `main` when CI is green.
-- Semantic-Versioning is enforced by the commit log: `feat` → minor, `fix` → patch, any `!` / `BREAKING CHANGE:` → major.
-- `CHANGELOG.md` is generated from the commit log; hand-edit only for wording.
-- `npm publish` is automated via CI on release tags; local publishing is not supported.
+A change to the public contract needs a changeset: `npm exec -- changeset`. A pull request needs a passing CI run.
 
-## Architecture pointers
+## Tests
 
-- **Canonical model**: `src/types/index.ts` — everything else converts to/from these types.
-- **Transport independence**: the core engine (`src/core/engine.ts`) has zero knowledge of stdio vs HTTP. Adapters live in `src/mcp/`.
-- **Pluggable interfaces**: projector, naming strategy, auth, storage — all have `Default*` implementations and accept drop-in replacements via `createBridge` options.
+- Property tests live in `tests/property/<subject>.property.test.ts` and use fast-check with at least 100 runs.
+- Integration tests use the in-memory stores and stub dispatchers.
+- A behaviour that depends on the A2A wire protocol belongs in `tests/e2e`, checked against the reference agent built on the official SDK and, where it applies, against the second server as well.
 
-## Writing tests
+## Releases
 
-Property tests go in `tests/property/<subject>.property.test.ts`. Include a comment tag:
-
-```ts
-// Feature: a2a-mcp-skillmap, Property N: <name>
-```
-
-Minimum 100 `numRuns` per property. Integration tests in `tests/integration/` should use in-memory storage and stub dispatchers — no network I/O.
-
-## ADRs
-
-Architectural Decision Records live in `docs/adr/`. When proposing a change that affects the public surface, add an ADR that states: context, decision, consequences, and alternatives considered.
+Releases use Changesets and npm trusted publishing. The steps are in [Releasing](releasing.md).

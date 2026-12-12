@@ -21,11 +21,7 @@ const agentUrlArb = fc
   )
   .map(([s, h]) => `${s}://${h}`);
 
-const mimeArb = fc.constantFrom(
-  'application/json',
-  'text/plain',
-  'application/xml',
-);
+const mimeArb = fc.constantFrom('application/json', 'text/plain', 'application/xml');
 
 const skillArb = fc.record({
   id: fc.stringMatching(/^[a-zA-Z][a-zA-Z0-9_-]{0,20}$/),
@@ -46,12 +42,11 @@ const agentCardArb = fc.record({
   protocolVersion: fc.constantFrom('0.3.0', '1.0.0'),
   defaultInputModes: fc.array(mimeArb, { maxLength: 3 }),
   defaultOutputModes: fc.array(mimeArb, { maxLength: 3 }),
-  skills: fc
-    .uniqueArray(skillArb, {
-      selector: (s) => s.id,
-      minLength: 0,
-      maxLength: 8,
-    }),
+  skills: fc.uniqueArray(skillArb, {
+    selector: (s) => s.id,
+    minLength: 0,
+    maxLength: 8,
+  }),
 });
 
 // ---------------------------------------------------------------------------

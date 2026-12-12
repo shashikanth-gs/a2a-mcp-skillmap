@@ -8,10 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { createBridge } from '../../src/core/create-bridge.js';
 import { createStdioAdapter } from '../../src/mcp/stdio-server.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 const CONFIG: BridgeConfig = {

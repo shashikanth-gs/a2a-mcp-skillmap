@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 import {
   SkillNormalizationError,
   jsonSchemaToZod,
@@ -9,6 +10,13 @@ import {
 const AGENT = { agentUrl: 'https://a.com', agentId: 'agent' };
 
 describe('jsonSchemaToZod — supported constructs', () => {
+  it('preserves the range accepted by a JSON Schema integer and advertises its type', () => {
+    const schema = jsonSchemaToZod({ type: 'integer' }, 'skill');
+    expect(schema.safeParse(2 ** 53).success).toBe(true);
+    expect(schema.safeParse(1.5).success).toBe(false);
+    expect(z.toJSONSchema(schema).type).toBe('integer');
+  });
+
   it('accepts a simple object with required + optional properties', () => {
     const zod = jsonSchemaToZod(
       {
@@ -27,34 +35,23 @@ describe('jsonSchemaToZod — supported constructs', () => {
   });
 
   it('accepts arrays', () => {
-    const zod = jsonSchemaToZod(
-      { type: 'array', items: { type: 'integer' } },
-      'skill',
-    );
+    const zod = jsonSchemaToZod({ type: 'array', items: { type: 'integer' } }, 'skill');
     expect(zod.safeParse([1, 2, 3]).success).toBe(true);
     expect(zod.safeParse([1.5]).success).toBe(false);
   });
 
   it('rejects tuple-style arrays', () => {
     expect(() =>
-      jsonSchemaToZod(
-        { type: 'array', items: [{ type: 'string' }, { type: 'number' }] },
-        'skill',
-      ),
+      jsonSchemaToZod({ type: 'array', items: [{ type: 'string' }, { type: 'number' }] }, 'skill'),
     ).toThrow(SkillNormalizationError);
   });
 
   it('rejects unsupported type keywords', () => {
-    expect(() =>
-      jsonSchemaToZod({ type: 'bogus' }, 'skill'),
-    ).toThrow(SkillNormalizationError);
+    expect(() => jsonSchemaToZod({ type: 'bogus' }, 'skill')).toThrow(SkillNormalizationError);
   });
 
   it('string enum produces a Zod enum', () => {
-    const zod = jsonSchemaToZod(
-      { type: 'string', enum: ['a', 'b'] },
-      'skill',
-    );
+    const zod = jsonSchemaToZod({ type: 'string', enum: ['a', 'b'] }, 'skill');
     expect(zod.safeParse('a').success).toBe(true);
     expect(zod.safeParse('c').success).toBe(false);
   });
@@ -92,12 +89,12 @@ describe('normalizeSkill', () => {
   });
 
   it('rejects skills missing required fields', () => {
-    expect(() =>
-      normalizeSkill({ id: '', name: 'x' } as never, AGENT),
-    ).toThrow(SkillNormalizationError);
-    expect(() =>
-      normalizeSkill({ id: 's', name: '' } as never, AGENT),
-    ).toThrow(SkillNormalizationError);
+    expect(() => normalizeSkill({ id: '', name: 'x' } as never, AGENT)).toThrow(
+      SkillNormalizationError,
+    );
+    expect(() => normalizeSkill({ id: 's', name: '' } as never, AGENT)).toThrow(
+      SkillNormalizationError,
+    );
   });
 });
 
@@ -118,5 +115,23 @@ describe('normalizeSkills', () => {
     expect(accepted[0]!.id).toBe('ok');
     expect(rejected).toHaveLength(1);
     expect(rejected[0]!.error.code).toBe('SCHEMA_UNSUPPORTED');
+  });
+});
+
+describe('buildInputSchema for a schema that is not an object', () => {
+  it('takes the value under args, so the tool arguments stay an object', async () => {
+    const { buildInputSchema } = await import('../../src/a2a/skill-normalizer.js');
+    const schema = buildInputSchema({
+      id: 's',
+      name: 'S',
+      description: '',
+      tags: [],
+      inputSchema: { type: 'string' },
+      agentUrl: 'https://a.example',
+      agentId: 'a',
+    });
+    expect(schema.safeParse({ args: 'hello', sessionId: 'ctx' }).success).toBe(true);
+    expect(schema.safeParse({ args: 5 }).success).toBe(false);
+    expect(schema.safeParse('hello').success).toBe(false);
   });
 });

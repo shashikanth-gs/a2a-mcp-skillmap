@@ -2,11 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  loadConfig,
-  redactConfig,
-  ConfigLoadError,
-} from '../../src/config/loader.js';
+import { loadConfig, redactConfig, ConfigLoadError } from '../../src/config/loader.js';
 import type { BridgeConfig } from '../../src/config/schema.js';
 
 // ---------------------------------------------------------------------------
@@ -47,9 +43,9 @@ describe('loadConfig — config file', () => {
   });
 
   it('throws ConfigLoadError when file does not exist', () => {
-    expect(() =>
-      loadConfig({ filePath: '/nonexistent/path/config.json' }),
-    ).toThrow(ConfigLoadError);
+    expect(() => loadConfig({ filePath: '/nonexistent/path/config.json' })).toThrow(
+      ConfigLoadError,
+    );
 
     try {
       loadConfig({ filePath: '/nonexistent/path/config.json' });
@@ -134,14 +130,20 @@ describe('loadConfig — environment variables', () => {
         A2A_MCP_TRACE_FORWARDING: 'off',
       },
     });
-    expect(config.propagation).toEqual({ forwardTraceContext: false, parentAgentId: 'orchestrator' });
+    expect(config.propagation).toEqual({
+      forwardTraceContext: false,
+      parentAgentId: 'orchestrator',
+    });
   });
 
   it('forwards trace context by default and ignores an unrecognised A2A_MCP_TRACE_FORWARDING', () => {
-    expect(loadConfig({ env: { A2A_MCP_AGENTS: 'https://a.example' } }).propagation.forwardTraceContext).toBe(true);
     expect(
-      loadConfig({ env: { A2A_MCP_AGENTS: 'https://a.example', A2A_MCP_TRACE_FORWARDING: 'maybe' } }).propagation
-        .forwardTraceContext,
+      loadConfig({ env: { A2A_MCP_AGENTS: 'https://a.example' } }).propagation.forwardTraceContext,
+    ).toBe(true);
+    expect(
+      loadConfig({
+        env: { A2A_MCP_AGENTS: 'https://a.example', A2A_MCP_TRACE_FORWARDING: 'maybe' },
+      }).propagation.forwardTraceContext,
     ).toBe(true);
   });
 
@@ -296,9 +298,7 @@ describe('loadConfig — no sources', () => {
 describe('redactConfig', () => {
   it('redacts agent auth tokens', () => {
     const config: BridgeConfig = {
-      agents: [
-        { url: 'https://a.com', auth: { mode: 'bearer', token: 'super-secret' } },
-      ],
+      agents: [{ url: 'https://a.com', auth: { mode: 'bearer', token: 'super-secret' } }],
       transport: 'stdio',
       responseMode: 'structured',
       syncBudgetMs: 30000,

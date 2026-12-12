@@ -24,11 +24,26 @@ import type { BridgeConfig } from './schema.js';
 export interface RawConfig {
   agents?: Array<{
     url: string;
+    name?: string;
+    headers?: Record<string, string>;
+    allowedHosts?: string[];
+    blockPrivateNetworks?: boolean;
+    transport?: 'json-rpc' | 'rest';
+    protocolVersion?: '1.0' | '0.3';
+    cardTimeoutMs?: number;
+    requestTimeoutMs?: number;
     auth?: { mode?: string; token?: string; headerName?: string };
   }>;
+  requireAllAgents?: boolean;
+  cardRefreshMs?: number;
+  approvals?: string;
   transport?: string;
   http?: {
     port?: number;
+    host?: string;
+    allowedHosts?: string[];
+    allowedOrigins?: string[];
+    stateful?: boolean;
     inboundAuth?: { mode?: string; token?: string; headerName?: string };
   };
   responseMode?: string;
@@ -40,6 +55,7 @@ export interface RawConfig {
   };
   syncBudgetMs?: number;
   taskRetentionMs?: number;
+  maxTasks?: number;
   retry?: { maxAttempts?: number; initialDelayMs?: number };
   logging?: { level?: string };
 }
@@ -85,9 +101,7 @@ export class ConfigLoadError extends Error {
  * Only keys that are actually set (non-undefined, non-empty) are included
  * so that absent env vars do not override lower-precedence sources.
  */
-function configFromEnv(
-  env: Record<string, string | undefined>,
-): Partial<RawConfig> {
+function configFromEnv(env: Record<string, string | undefined>): Partial<RawConfig> {
   const raw: Partial<RawConfig> = {};
 
   // Agents — comma-separated URLs
@@ -110,6 +124,10 @@ function configFromEnv(
 
   if (env['A2A_MCP_FALLBACK_TOOL']) {
     raw.fallbackTool = env['A2A_MCP_FALLBACK_TOOL'];
+  }
+
+  if (env['A2A_MCP_APPROVALS']) {
+    raw.approvals = env['A2A_MCP_APPROVALS'];
   }
 
   if (env['A2A_MCP_SYNC_BUDGET_MS']) {
@@ -140,6 +158,9 @@ function configFromEnv(
   }
 
   // HTTP port
+  if (env['A2A_MCP_HOST']) {
+    raw.http = { ...raw.http, host: env['A2A_MCP_HOST'] };
+  }
   if (env['A2A_MCP_PORT']) {
     const port = Number(env['A2A_MCP_PORT']);
     if (!Number.isNaN(port)) {
@@ -194,8 +215,7 @@ function loadConfigFile(filePath: string): Partial<RawConfig> {
   try {
     content = readFileSync(filePath, 'utf-8');
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Unknown file read error';
+    const message = err instanceof Error ? err.message : 'Unknown file read error';
     throw new ConfigLoadError(
       `Failed to read config file: ${filePath} — ${message}`,
       'CONFIG_FILE_READ_ERROR',
@@ -221,20 +241,20 @@ function loadConfigFile(filePath: string): Partial<RawConfig> {
  * Only keys that are defined (not `undefined`) in `high` override `low`.
  * Nested objects (http, retry, logging, inboundAuth) are merged one level deep.
  */
-function mergeRaw(
-  low: Partial<RawConfig>,
-  high: Partial<RawConfig>,
-): Partial<RawConfig> {
+function mergeRaw(low: Partial<RawConfig>, high: Partial<RawConfig>): Partial<RawConfig> {
   const result: Partial<RawConfig> = { ...low };
 
   // Top-level scalars
   if (high.agents !== undefined) result.agents = high.agents;
+  if (high.requireAllAgents !== undefined) result.requireAllAgents = high.requireAllAgents;
+  if (high.cardRefreshMs !== undefined) result.cardRefreshMs = high.cardRefreshMs;
   if (high.transport !== undefined) result.transport = high.transport;
   if (high.responseMode !== undefined) result.responseMode = high.responseMode;
   if (high.fallbackTool !== undefined) result.fallbackTool = high.fallbackTool;
+  if (high.approvals !== undefined) result.approvals = high.approvals;
   if (high.syncBudgetMs !== undefined) result.syncBudgetMs = high.syncBudgetMs;
-  if (high.taskRetentionMs !== undefined)
-    result.taskRetentionMs = high.taskRetentionMs;
+  if (high.maxTasks !== undefined) result.maxTasks = high.maxTasks;
+  if (high.taskRetentionMs !== undefined) result.taskRetentionMs = high.taskRetentionMs;
 
   // Nested: retry
   if (high.retry !== undefined) {
@@ -253,11 +273,10 @@ function mergeRaw(
 
   // Nested: http (with deeper inboundAuth)
   if (high.http !== undefined) {
-    const mergedHttp = { ...result.http };
-    if (high.http.port !== undefined) mergedHttp.port = high.http.port;
+    const mergedHttp = { ...result.http, ...high.http };
     if (high.http.inboundAuth !== undefined) {
       mergedHttp.inboundAuth = {
-        ...mergedHttp.inboundAuth,
+        ...result.http?.inboundAuth,
         ...high.http.inboundAuth,
       };
     }
@@ -283,6 +302,10 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   const agents = clone['agents'] as Array<Record<string, unknown>> | undefined;
   if (Array.isArray(agents)) {
     for (const agent of agents) {
+      const headers = agent['headers'] as Record<string, string> | undefined;
+      if (headers) {
+        for (const key of Object.keys(headers)) headers[key] = '[REDACTED]';
+      }
       const auth = agent['auth'] as Record<string, unknown> | undefined;
       if (auth && auth['token'] !== undefined) {
         auth['token'] = '[REDACTED]';
@@ -293,15 +316,43 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
   // Redact inbound auth token
   const http = clone['http'] as Record<string, unknown> | undefined;
   if (http) {
-    const inboundAuth = http['inboundAuth'] as
-      | Record<string, unknown>
-      | undefined;
+    const inboundAuth = http['inboundAuth'] as Record<string, unknown> | undefined;
     if (inboundAuth && inboundAuth['token'] !== undefined) {
       inboundAuth['token'] = '[REDACTED]';
     }
   }
 
   return clone;
+}
+
+/**
+ * Substitute `${NAME}` and `${NAME:-fallback}` in every string of a config
+ * file. `$${` is the escape for a literal `${`, for values (a token, for
+ * example) that contain those characters themselves.
+ */
+function resolveConfigEnv(input: unknown, env: Record<string, string | undefined>): unknown {
+  if (typeof input === 'string') {
+    return input.replace(
+      /\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
+      (match, name: string | undefined, fallback?: string) => {
+        if (name === undefined) return match.slice(1);
+        const value = Object.hasOwn(env, name) ? env[name] : undefined;
+        if (fallback !== undefined) return value || fallback;
+        if (value !== undefined) return value;
+        throw new ConfigLoadError(
+          `Required environment variable ${name} is unset`,
+          'CONFIG_ENV_MISSING',
+        );
+      },
+    );
+  }
+  if (Array.isArray(input)) return input.map((entry) => resolveConfigEnv(entry, env));
+  if (input && typeof input === 'object') {
+    return Object.fromEntries(
+      Object.entries(input).map(([key, value]) => [key, resolveConfigEnv(value, env)]),
+    );
+  }
+  return input;
 }
 
 // ---------------------------------------------------------------------------
@@ -320,14 +371,11 @@ export function redactConfig(config: BridgeConfig): Record<string, unknown> {
  */
 export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
   // 1. Load config file (lowest precedence)
-  const fileConfig: Partial<RawConfig> = sources.filePath
-    ? loadConfigFile(sources.filePath)
-    : {};
+  const fileConfig: Partial<RawConfig> = sources.filePath ? loadConfigFile(sources.filePath) : {};
 
   // 2. Load env vars (middle precedence)
-  const envConfig: Partial<RawConfig> = sources.env
-    ? configFromEnv(sources.env)
-    : {};
+  const substitutionEnv = sources.env ?? process.env;
+  const envConfig: Partial<RawConfig> = sources.env ? configFromEnv(sources.env) : {};
 
   // 3. CLI flags (highest precedence)
   const cliConfig: Partial<RawConfig> = sources.cli ?? {};
@@ -337,12 +385,15 @@ export function loadConfig(sources: ConfigSources = {}): BridgeConfig {
 
   // 5. Validate against schema
   try {
-    return BridgeConfigSchema.parse(merged);
+    return BridgeConfigSchema.parse(resolveConfigEnv(merged, substitutionEnv));
   } catch (err: unknown) {
     if (err instanceof ZodError) {
       const fields = err.issues.map((issue) => ({
         path: issue.path.join('.'),
-        message: issue.message,
+        message:
+          String(issue.code) === 'invalid_enum_value' || String(issue.code) === 'invalid_value'
+            ? 'Unsupported value'
+            : issue.message,
       }));
       throw new ConfigLoadError(
         `Configuration validation failed: ${fields.map((f) => `${f.path}: ${f.message}`).join('; ')}`,

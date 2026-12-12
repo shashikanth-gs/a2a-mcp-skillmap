@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  DefaultToolNamingStrategy,
-  MAX_MCP_TOOL_NAME_LENGTH,
-} from '../../src/core/tool-naming.js';
+import { DefaultToolNamingStrategy, MAX_MCP_TOOL_NAME_LENGTH } from '../../src/core/tool-naming.js';
 
 const strat = new DefaultToolNamingStrategy();
 
@@ -12,9 +9,7 @@ describe('DefaultToolNamingStrategy', () => {
   });
 
   it('sanitizes disallowed characters', () => {
-    expect(strat.deriveName('agent.with.dots', 'skill/slash')).toBe(
-      'agent_with_dots__skill_slash',
-    );
+    expect(strat.deriveName('agent.with.dots', 'skill/slash')).toBe('agent_with_dots__skill_slash');
   });
 
   it('falls back to hash for empty / unicode-only segments', () => {
@@ -40,11 +35,7 @@ describe('DefaultToolNamingStrategy', () => {
   });
 
   it('deriveNameWithNamespace prefixes a hash of the agent URL', () => {
-    const name = strat.deriveNameWithNamespace(
-      'https://a.example.com',
-      'agent',
-      'skill',
-    );
+    const name = strat.deriveNameWithNamespace('https://a.example.com', 'agent', 'skill');
     expect(name.startsWith('ns')).toBe(true);
     expect(name).toContain('agent');
     expect(name).toContain('skill');
@@ -52,11 +43,7 @@ describe('DefaultToolNamingStrategy', () => {
   });
 
   it('deriveNameWithNamespace truncates very long namespace segments', () => {
-    const name = strat.deriveNameWithNamespace(
-      'https://a.com',
-      'a'.repeat(100),
-      'b'.repeat(100),
-    );
+    const name = strat.deriveNameWithNamespace('https://a.com', 'a'.repeat(100), 'b'.repeat(100));
     expect(name.length).toBeLessThanOrEqual(MAX_MCP_TOOL_NAME_LENGTH);
   });
 

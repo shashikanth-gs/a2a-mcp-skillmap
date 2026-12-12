@@ -44,21 +44,17 @@ describe('Inbound auth providers', () => {
       token: 'k',
       headerName: 'X-My-Key',
     });
-    expect(
-      await auth.authenticate({ headers: { 'x-my-key': 'k' } }),
-    ).toBe(true);
-    expect(
-      await auth.authenticate({ headers: { 'x-my-key': 'w' } }),
-    ).toBe(false);
+    expect(await auth.authenticate({ headers: { 'x-my-key': 'k' } })).toBe(true);
+    expect(await auth.authenticate({ headers: { 'x-my-key': 'w' } })).toBe(false);
   });
 
   it('createInboundAuth rejects misconfigured modes', () => {
-    expect(() =>
-      createInboundAuth({ mode: 'bearer' } as never),
-    ).toThrow(InboundAuthMisconfiguredError);
-    expect(() =>
-      createInboundAuth({ mode: 'api_key' } as never),
-    ).toThrow(InboundAuthMisconfiguredError);
+    expect(() => createInboundAuth({ mode: 'bearer' } as never)).toThrow(
+      InboundAuthMisconfiguredError,
+    );
+    expect(() => createInboundAuth({ mode: 'api_key' } as never)).toThrow(
+      InboundAuthMisconfiguredError,
+    );
   });
 });
 
@@ -88,26 +84,21 @@ describe('Outbound auth providers', () => {
   });
 
   it('createAgentAuth rejects mode=bearer without token', () => {
-    expect(() =>
-      createAgentAuth({ mode: 'bearer' } as never, 'https://a.com'),
-    ).toThrow(OutboundAuthMisconfiguredError);
+    expect(() => createAgentAuth({ mode: 'bearer' } as never, 'https://a.com')).toThrow(
+      OutboundAuthMisconfiguredError,
+    );
   });
 
   it('createAgentAuth rejects mode=api_key without token', () => {
-    expect(() =>
-      createAgentAuth({ mode: 'api_key' } as never, 'https://a.com'),
-    ).toThrow(OutboundAuthMisconfiguredError);
+    expect(() => createAgentAuth({ mode: 'api_key' } as never, 'https://a.com')).toThrow(
+      OutboundAuthMisconfiguredError,
+    );
   });
 
   it('createAgentAuth returns each auth type for valid configs', () => {
+    expect(createAgentAuth({ mode: 'none' }, 'https://a.com').redactedDescription()).toBe('none');
     expect(
-      createAgentAuth({ mode: 'none' }, 'https://a.com').redactedDescription(),
-    ).toBe('none');
-    expect(
-      createAgentAuth(
-        { mode: 'bearer', token: 't' },
-        'https://a.com',
-      ).redactedDescription(),
+      createAgentAuth({ mode: 'bearer', token: 't' }, 'https://a.com').redactedDescription(),
     ).toContain('bearer');
     expect(
       createAgentAuth(
@@ -118,12 +109,8 @@ describe('Outbound auth providers', () => {
   });
 
   it('createInboundAuth returns each auth type for valid configs', () => {
-    expect(createInboundAuth({ mode: 'none' })).toBeInstanceOf(
-      NoopInboundAuth,
-    );
-    expect(
-      createInboundAuth({ mode: 'bearer', token: 't' }),
-    ).toBeInstanceOf(BearerInboundAuth);
+    expect(createInboundAuth({ mode: 'none' })).toBeInstanceOf(NoopInboundAuth);
+    expect(createInboundAuth({ mode: 'bearer', token: 't' })).toBeInstanceOf(BearerInboundAuth);
     expect(
       createInboundAuth({
         mode: 'api_key',
@@ -147,8 +134,6 @@ describe('Outbound auth providers', () => {
       token: 'tok',
       headerName: 'X-K',
     });
-    expect(
-      await auth.authenticate({ headers: { 'x-k': ['tok', 'other'] } }),
-    ).toBe(true);
+    expect(await auth.authenticate({ headers: { 'x-k': ['tok', 'other'] } })).toBe(true);
   });
 });

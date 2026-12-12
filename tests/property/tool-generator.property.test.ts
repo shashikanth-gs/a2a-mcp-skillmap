@@ -32,27 +32,25 @@ const skillArb = (agentUrl: string, agentId: string): fc.Arbitrary<ResolvedSkill
     agentId: fc.constant(agentId),
   });
 
-const agentArb: fc.Arbitrary<ResolvedAgent> = fc
-  .tuple(urlArb, idArb)
-  .chain(([url, id]) =>
-    fc
-      .uniqueArray(skillArb(url, id), {
-        selector: (s) => s.id,
-        minLength: 0,
-        maxLength: 5,
-      })
-      .map(
-        (skills): ResolvedAgent => ({
-          url,
-          id,
-          name: `agent-${id}`,
-          version: '1.0.0',
-          description: 'test agent',
-          skills,
-          rawCard: {},
-        }),
-      ),
-  );
+const agentArb: fc.Arbitrary<ResolvedAgent> = fc.tuple(urlArb, idArb).chain(([url, id]) =>
+  fc
+    .uniqueArray(skillArb(url, id), {
+      selector: (s) => s.id,
+      minLength: 0,
+      maxLength: 5,
+    })
+    .map(
+      (skills): ResolvedAgent => ({
+        url,
+        id,
+        name: `agent-${id}`,
+        version: '1.0.0',
+        description: 'test agent',
+        skills,
+        rawCard: {},
+      }),
+    ),
+);
 
 describe('Property 4: Tool Generation Completeness and Traceability', () => {
   it('produces exactly one ToolDeclaration per ResolvedSkill', () => {
@@ -66,10 +64,7 @@ describe('Property 4: Tool Generation Completeness and Traceability', () => {
         (agents) => {
           const gen = new ToolGenerator();
           const decls = gen.generateTools(agents);
-          const totalSkills = agents.reduce(
-            (acc, a) => acc + a.skills.length,
-            0,
-          );
+          const totalSkills = agents.reduce((acc, a) => acc + a.skills.length, 0);
           expect(decls).toHaveLength(totalSkills);
         },
       ),

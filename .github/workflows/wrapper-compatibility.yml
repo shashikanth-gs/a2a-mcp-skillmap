@@ -1,0 +1,21 @@
+name: Wrapper compatibility
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest-wrapper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: npm ci
+      - run: npm --prefix tests/e2e/fixture install --no-save @a2a-wrapper/core@latest
+      - run: npm run test:e2e

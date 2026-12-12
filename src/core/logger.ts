@@ -10,17 +10,11 @@
 
 import pino, { type Logger } from 'pino';
 
-export type LogLevel =
-  | 'trace'
-  | 'debug'
-  | 'info'
-  | 'warn'
-  | 'error'
-  | 'fatal';
+export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
 export interface LoggerOptions {
   level?: LogLevel;
-  /** Destination (stdout by default). Useful for tests. */
+  /** Destination (stderr by default). Useful for tests. */
   destination?: pino.DestinationStream;
   /** Additional keys whose values should be redacted. */
   extraRedactPaths?: string[];
@@ -29,6 +23,7 @@ export interface LoggerOptions {
 const DEFAULT_REDACT = [
   // Config-shape tokens
   'config.agents[*].auth.token',
+  'config.agents[*].headers.*',
   'config.http.inboundAuth.token',
   // Ad-hoc keys commonly used in structured events
   '*.token',
@@ -48,15 +43,12 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       },
       base: undefined, // omit pid/hostname for compact logs
     },
-    options.destination,
+    options.destination ?? process.stderr,
   );
 }
 
 /** Create a child logger bound to a correlation ID for a single invocation. */
-export function withCorrelation(
-  logger: Logger,
-  correlationId: string,
-): Logger {
+export function withCorrelation(logger: Logger, correlationId: string): Logger {
   return logger.child({ correlationId });
 }
 

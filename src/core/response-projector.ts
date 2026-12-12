@@ -1,25 +1,25 @@
 /**
- * ResponseProjector — shape a `CanonicalResult` into an MCP `CallToolResult`
- * according to the configured `ResponseMode`.
+ * ResponseProjector — shape a `CanonicalResult` into an MCP `CallToolResult`.
+ *
+ * The 1.0 tool-result contract (documented in `docs/tool-results.md`):
+ * every successful result carries the answer in BOTH MCP result fields, so a
+ * client that reads only `content` and a client that reads only
+ * `structuredContent` receive the same answer.
+ *
+ *   - `content`: the answer as MCP content blocks, followed by one JSON text
+ *     block with the session and task fields.
+ *   - `structuredContent`: `{ status, text, sessionId?, taskId?, taskState?,
+ *     a2aTaskId?, agent?, requestId?, waiting?, artifacts?, metadata?, raw? }`. `text` is the
+ *     answer; the mode only decides how much detail travels next to it.
  *
  * Modes:
- *   - `artifact` (default): unwraps A2A `parts[]` across every artifact and
- *     emits typed MCP content blocks — `text` for text parts, `image` or
- *     `audio` for inline-base64 file parts whose MIME fits, `resource` for
- *     URI-based file parts, `text` placeholders for non-media inline files,
- *     and stringified JSON for data parts. Multimodal-aware; preserves every
- *     part, nothing silently dropped.
- *   - `structured`: full canonical result in `structuredContent` + short
- *     human-readable text fallback in `content`. Best for MCP clients that
- *     also want metadata (correlation IDs, durations, task ids).
- *   - `compact`:    a summary string of at most 280 chars as the sole text
- *                   block. Best for bandwidth-constrained or token-sensitive
- *                   paths.
- *   - `raw`:        dumps every artifact's raw A2A `data` field verbatim. The
- *                   full message/task object (kind, role, parts, taskId,
- *                   contextId, …) is preserved in both `content` text and
- *                   `structuredContent`. Best for debugging and downstream
- *                   analytics that need the original payload.
+ *   - `artifact` (default): typed content blocks (text, image, audio,
+ *     resource links); `structuredContent.artifacts` describes each artifact.
+ *   - `compact`: one text block with the answer; no artifact list.
+ *   - `structured`: answer text plus the full canonical artifacts and
+ *     invocation metadata in `structuredContent`.
+ *   - `raw`: the original A2A payload as JSON in `content` and under
+ *     `structuredContent.raw`.
  *
  * The projector is deterministic: identical inputs produce byte-equivalent
  * outputs across invocations (Property 10).
@@ -27,17 +27,8 @@
  * @module core/response-projector
  */
 
-import type {
-  CallToolResult,
-  ContentBlock,
-} from '@modelcontextprotocol/sdk/types.js';
-import type {
-  CanonicalResult,
-  ProjectionContext,
-  ResponseProjector,
-} from '../types/index.js';
-
-const COMPACT_SUMMARY_LIMIT = 280;
+import type { CallToolResult, ContentBlock } from '@modelcontextprotocol/sdk/types.js';
+import type { CanonicalResult, ProjectionContext, ResponseProjector } from '../types/index.js';
 
 // ---------------------------------------------------------------------------
 // Implementation
@@ -64,50 +55,37 @@ export class DefaultResponseProjector implements ResponseProjector {
   // Mode implementations
   // -------------------------------------------------------------------------
 
-  private projectStructured(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
-    const text = buildTextFallback(result);
+  private projectStructured(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
+    const text = answerText(result);
     return {
-      content: [{ type: 'text', text }],
-      structuredContent: serializeStructured(result),
+      content: appendTaskMetadata([{ type: 'text', text }], result),
+      structuredContent: { ...envelope(result, text), ...serializeStructured(result) },
     };
   }
 
-  private projectCompact(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
-    const summary = buildCompactSummary(result);
+  private projectCompact(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
+    const text = answerText(result);
     return {
-      content: [{ type: 'text', text: summary }],
+      content: appendTaskMetadata([{ type: 'text', text }], result),
+      structuredContent: envelope(result, text),
     };
   }
 
-  private projectArtifact(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
-    // A2A responses are an envelope around one or more artifacts whose `data`
-    // is typically a Message with `parts: [{ kind: 'text' | 'data' | 'file', ... }]`.
-    // Each part is mapped to the most faithful MCP content block so that
+  private projectArtifact(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
+    // Each A2A part is mapped to the most faithful MCP content block so that
     // multimodal responses (image, audio, file) survive the bridge.
-    const blocks: ContentBlock[] = [];
-    for (const artifact of result.artifacts) {
-      extractBlocks(artifact.data, blocks);
-    }
-    // The MCP CallToolResult schema requires at least one content entry.
-    if (blocks.length === 0) {
-      blocks.push({ type: 'text', text: '' });
-    }
-    return { content: blocks };
+    const blocks = answerBlocks(result);
+    const text = blocksText(blocks);
+    return {
+      content: appendTaskMetadata(blocks, result),
+      structuredContent: {
+        ...envelope(result, text),
+        artifacts: result.artifacts.map(describeArtifact),
+      },
+    };
   }
 
-  private projectRaw(
-    result: CanonicalResult,
-    _context: ProjectionContext,
-  ): CallToolResult {
+  private projectRaw(result: CanonicalResult, _context: ProjectionContext): CallToolResult {
     // Preserve every artifact's raw A2A data verbatim. If there is exactly
     // one artifact we emit its data directly so simple responses stay
     // uncluttered; multi-artifact responses emit the full array.
@@ -115,9 +93,19 @@ export class DefaultResponseProjector implements ResponseProjector {
       result.artifacts.length === 1
         ? result.artifacts[0]!.data
         : result.artifacts.map((a) => a.data);
+    // The answer as text comes first: streamed text arrives as many small
+    // parts, which a reader of the raw JSON alone would have to reassemble.
+    const text = answerText(result);
     return {
-      content: [{ type: 'text', text: JSON.stringify(payload) }],
+      content: appendTaskMetadata(
+        [
+          { type: 'text', text },
+          { type: 'text', text: JSON.stringify(payload) },
+        ],
+        result,
+      ),
       structuredContent: {
+        ...envelope(result, text),
         ...serializeStructured(result),
         raw: payload,
       },
@@ -159,15 +147,24 @@ function extractBlocks(data: unknown, out: ContentBlock[]): void {
     return;
   }
 
+  // A2A streams text as appended parts of one artifact. Consecutive text
+  // parts of the same artifact are one text, so they form one block.
+  let open: { type: 'text'; text: string } | undefined;
   for (const part of parts) {
     if (part === null || typeof part !== 'object') continue;
     const p = part as Record<string, unknown>;
     const kind = p['kind'];
 
     if (kind === 'text' && typeof p['text'] === 'string') {
-      out.push({ type: 'text', text: p['text'] });
+      if (open) {
+        open.text += p['text'];
+      } else {
+        open = { type: 'text', text: p['text'] };
+        out.push(open);
+      }
       continue;
     }
+    open = undefined;
 
     if (kind === 'data') {
       out.push({ type: 'text', text: JSON.stringify(p['data']) });
@@ -176,8 +173,7 @@ function extractBlocks(data: unknown, out: ContentBlock[]): void {
 
     if (kind === 'file') {
       const file = (p['file'] as Record<string, unknown> | undefined) ?? {};
-      const mimeType =
-        typeof file['mimeType'] === 'string' ? file['mimeType'] : undefined;
+      const mimeType = typeof file['mimeType'] === 'string' ? file['mimeType'] : undefined;
       const name = typeof file['name'] === 'string' ? file['name'] : undefined;
       const uri = typeof file['uri'] === 'string' ? file['uri'] : undefined;
       const bytes = typeof file['bytes'] === 'string' ? file['bytes'] : undefined;
@@ -220,13 +216,88 @@ function extractBlocks(data: unknown, out: ContentBlock[]): void {
   }
 }
 
+function answerBlocks(result: CanonicalResult): ContentBlock[] {
+  const blocks: ContentBlock[] = [];
+  for (const artifact of result.artifacts) extractBlocks(artifact.data, blocks);
+  // The MCP CallToolResult schema requires at least one content entry.
+  if (blocks.length === 0) {
+    const text =
+      result.taskId !== undefined
+        ? `Task ${result.taskId} (${result.taskState ?? 'unknown'}).`
+        : '';
+    blocks.push({ type: 'text', text });
+  }
+  return blocks;
+}
+
+/** The answer as plain text: text blocks verbatim, other blocks as a short label. */
+function blocksText(blocks: ContentBlock[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case 'text':
+          return block.text;
+        case 'resource_link':
+          return `[file: ${block.name}] ${block.uri}`;
+        case 'image':
+        case 'audio':
+          return `[${block.type}: ${block.mimeType}]`;
+        /* c8 ignore next 2 -- extractBlocks emits only the block types above */
+        default:
+          return '';
+      }
+    })
+    .filter((text) => text !== '')
+    .join('\n\n');
+}
+
+function answerText(result: CanonicalResult): string {
+  return blocksText(answerBlocks(result));
+}
+
+/** Fields every successful `structuredContent` carries, in every mode. */
+function envelope(result: CanonicalResult, text: string): Record<string, unknown> {
+  return { status: result.status, text, ...taskMetadata(result) };
+}
+
+/** Artifact summary for `artifact` mode: what each artifact holds, without its payload. */
+function describeArtifact(artifact: CanonicalResult['artifacts'][number]): Record<string, unknown> {
+  const data =
+    artifact.data !== null && typeof artifact.data === 'object'
+      ? (artifact.data as Record<string, unknown>)
+      : {};
+  const name = artifact.name ?? (typeof data['name'] === 'string' ? data['name'] : undefined);
+  const parts = Array.isArray(data['parts'])
+    ? data['parts'].flatMap((part: unknown) => {
+        if (part === null || typeof part !== 'object') return [];
+        const p = part as Record<string, unknown>;
+        if (typeof p['kind'] !== 'string') return [];
+        const file =
+          p['file'] !== null && typeof p['file'] === 'object'
+            ? (p['file'] as Record<string, unknown>)
+            : {};
+        return [
+          {
+            kind: p['kind'],
+            ...(typeof file['mimeType'] === 'string' ? { mimeType: file['mimeType'] } : {}),
+            ...(typeof file['name'] === 'string' ? { name: file['name'] } : {}),
+            ...(typeof file['uri'] === 'string' ? { uri: file['uri'] } : {}),
+          },
+        ];
+      })
+    : undefined;
+  return {
+    type: artifact.type,
+    ...(name ? { name } : {}),
+    ...(parts ? { parts } : {}),
+  };
+}
+
 /**
  * Deterministic JSON serialization that skips `undefined` values but preserves
  * everything else the canonical result carries.
  */
-function serializeStructured(
-  result: CanonicalResult,
-): Record<string, unknown> {
+function serializeStructured(result: CanonicalResult): Record<string, unknown> {
   // Manually project fields so the output is stable regardless of whether
   // upstream code added optional properties in varying orders.
   const out: Record<string, unknown> = {
@@ -244,31 +315,43 @@ function serializeStructured(
       skillId: result.metadata.skillId,
       durationMs: result.metadata.durationMs,
       correlationId: result.metadata.correlationId,
-      ...(result.metadata.a2aTaskId !== undefined
-        ? { a2aTaskId: result.metadata.a2aTaskId }
-        : {}),
+      ...(result.metadata.a2aTaskId !== undefined ? { a2aTaskId: result.metadata.a2aTaskId } : {}),
     },
   };
-  if (result.taskId !== undefined) out['taskId'] = result.taskId;
-  if (result.taskState !== undefined) out['taskState'] = result.taskState;
-  if (result.sessionId !== undefined) out['sessionId'] = result.sessionId;
   return out;
 }
 
-function buildTextFallback(result: CanonicalResult): string {
-  if (result.taskId !== undefined) {
-    return `Task ${result.taskId} (${result.taskState ?? 'unknown'}). Use task_status to check progress.`;
-  }
-  const count = result.artifacts.length;
-  return `${result.status}: ${count} artifact${count === 1 ? '' : 's'} from ${result.metadata.skillId} on ${result.metadata.agentUrl}`;
+function taskMetadata(result: CanonicalResult): Record<string, unknown> {
+  const { taskId, taskState, sessionId, waiting, metadata, agent } = result;
+  // `requestId` is the bridge's own id for the request; `waiting` is the
+  // agent's status message and nothing else.
+  const { requestId, ...message } = waiting ?? {};
+  return {
+    ...(taskId !== undefined ? { taskId } : {}),
+    ...(taskState !== undefined ? { taskState } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(taskId !== undefined && metadata.a2aTaskId !== undefined
+      ? { a2aTaskId: metadata.a2aTaskId }
+      : {}),
+    ...(waiting !== undefined && agent !== undefined ? { agent } : {}),
+    ...(requestId !== undefined ? { requestId } : {}),
+    ...(waiting !== undefined ? { waiting: message } : {}),
+  };
 }
 
-function buildCompactSummary(result: CanonicalResult): string {
-  const base =
-    result.taskId !== undefined
-      ? `Task ${result.taskId} (${result.taskState ?? 'unknown'}).`
-      : `${result.status}: ${result.artifacts.length} artifact(s) from ${result.metadata.skillId}.`;
-  return base.length <= COMPACT_SUMMARY_LIMIT
-    ? base
-    : base.slice(0, COMPACT_SUMMARY_LIMIT);
+function appendTaskMetadata(content: ContentBlock[], result: CanonicalResult): ContentBlock[] {
+  const metadata = taskMetadata(result);
+  // In `content` the agent's text already stands between the markers. The JSON
+  // block keeps the ids and the non-text parts and does not repeat that text.
+  const waiting = metadata['waiting'] as { parts?: unknown[] } | undefined;
+  if (waiting) {
+    const { message: _message, parts, ...ids } = waiting as Record<string, unknown>;
+    const other = (Array.isArray(parts) ? parts : []).filter(
+      (part) => (part as { kind?: unknown } | null)?.kind !== 'text',
+    );
+    metadata['waiting'] = { ...ids, ...(other.length > 0 ? { parts: other } : {}) };
+  }
+  if (Object.keys(metadata).length > 0)
+    content.push({ type: 'text', text: JSON.stringify(metadata) });
+  return content;
 }

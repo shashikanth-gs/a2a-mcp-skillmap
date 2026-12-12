@@ -7,10 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import {
-  DefaultToolNamingStrategy,
-  MAX_MCP_TOOL_NAME_LENGTH,
-} from '../../src/core/tool-naming.js';
+import { DefaultToolNamingStrategy, MAX_MCP_TOOL_NAME_LENGTH } from '../../src/core/tool-naming.js';
 
 const strat = new DefaultToolNamingStrategy();
 
@@ -37,9 +34,7 @@ describe('Property 1: Tool Name Determinism', () => {
       fc.property(fc.string(), fc.string(), (agentId, skillId) => {
         const s1 = new DefaultToolNamingStrategy();
         const s2 = new DefaultToolNamingStrategy();
-        expect(s1.deriveName(agentId, skillId)).toBe(
-          s2.deriveName(agentId, skillId),
-        );
+        expect(s1.deriveName(agentId, skillId)).toBe(s2.deriveName(agentId, skillId));
       }),
       { numRuns: 100 },
     );

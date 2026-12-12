@@ -13,6 +13,9 @@ import type { ToolDeclaration } from '../../src/types/index.js';
 
 class FakeEngine {
   constructor(private readonly tools: ToolDeclaration[]) {}
+  onToolsChanged() {
+    return () => {};
+  }
   listTools() {
     return this.tools;
   }
@@ -51,11 +54,8 @@ describe('registerBridgeTools', () => {
       cb: (args: unknown) => Promise<unknown>;
     }> = [];
     const fakeServer = {
-      registerTool: (
-        name: string,
-        _cfg: unknown,
-        cb: (args: unknown) => Promise<unknown>,
-      ) => {
+      server: {},
+      registerTool: (name: string, _cfg: unknown, cb: (args: unknown) => Promise<unknown>) => {
         recorded.push({ name, cb });
       },
     } as unknown as McpServer;
@@ -69,5 +69,61 @@ describe('registerBridgeTools', () => {
     expect(first).toBeDefined();
     const second = await recorded[1]!.cb('not-an-object');
     expect(second).toBeDefined();
+  });
+
+  it('sends progress while the call runs and none after it has returned', async () => {
+    let lateProgress: ((message: string) => void) | undefined;
+    const engine = {
+      onToolsChanged: () => () => {},
+      listTools: () => [
+        {
+          name: 'slow-tool',
+          description: 'slow',
+          inputSchema: z.object({}),
+          metadata: { agentUrl: 'x', agentId: 'a', skillId: 's' },
+        },
+      ],
+      callTool: async (
+        _name: string,
+        _args: Record<string, unknown>,
+        opts: { onProgress?: (message: string) => void },
+      ) => {
+        opts.onProgress?.('step 1');
+        lateProgress = opts.onProgress;
+        return { content: [{ type: 'text', text: 'done' }] };
+      },
+    } as unknown as BridgeEngine;
+
+    let callback: ((args: unknown, extra?: unknown) => Promise<unknown>) | undefined;
+    const fakeServer = {
+      server: {},
+      registerTool: (
+        _name: string,
+        _cfg: unknown,
+        cb: (args: unknown, extra?: unknown) => Promise<unknown>,
+      ) => {
+        callback = cb;
+      },
+    } as unknown as McpServer;
+    registerBridgeTools(fakeServer, engine);
+
+    const sent: unknown[] = [];
+    await callback!(
+      {},
+      {
+        _meta: { progressToken: 7 },
+        sendNotification: async (n: unknown) => {
+          sent.push(n);
+        },
+      },
+    );
+    lateProgress?.('step 2, after the result');
+
+    expect(sent).toEqual([
+      {
+        method: 'notifications/progress',
+        params: { progressToken: 7, progress: 1, message: 'step 1' },
+      },
+    ]);
   });
 });

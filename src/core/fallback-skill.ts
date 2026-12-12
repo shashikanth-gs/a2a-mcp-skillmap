@@ -32,10 +32,7 @@ export const FALLBACK_SKILL_ID = 'message';
  * has zero skills and mode is `'message'`. Otherwise returns the input
  * unchanged.
  */
-export function applyFallbackSkill(
-  agent: ResolvedAgent,
-  mode: FallbackMode,
-): ResolvedAgent {
+export function applyFallbackSkill(agent: ResolvedAgent, mode: FallbackMode): ResolvedAgent {
   if (mode === 'none') return agent;
   if (agent.skills.length > 0) return agent;
 

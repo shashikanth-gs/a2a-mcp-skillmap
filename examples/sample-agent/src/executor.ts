@@ -7,28 +7,24 @@
  *   slow_report  → Task → repeated status(working, streamed progress) →
  *                  artifact → status(completed)
  *
- * Input discovery: bridge sends either a `data` part with
- * `{ skillId, args }` (normal skill invocation) or a `text` part (fallback
- * free-form message). Either way, we inspect the message and pick a branch.
+ * Input discovery: the bridge sends a `data` part `{ skillId, args }` for a
+ * skill tool call, where `args.message` carries the caller's text. Any other
+ * A2A client can send a plain `text` part; the executor then picks the skill
+ * from the words in the text.
  */
 
 import { randomUUID } from 'node:crypto';
-import type {
-  AgentExecutor,
-  ExecutionEventBus,
-  RequestContext,
-} from '@a2a-js/sdk/server';
-import type { Artifact, Message, TaskStatusUpdateEvent } from '@a2a-js/sdk';
+import { Message, Task, TaskState, type Part } from '@a2a-js/sdk';
 import {
-  currentTime,
-  runCommand,
-  slowReport,
-  SUPPORTED_COMMANDS,
-  type Command,
-} from './skills.js';
+  AgentEvent,
+  type AgentExecutor,
+  type ExecutionEventBus,
+  type RequestContext,
+} from '@a2a-js/sdk/server';
+import { currentTime, runCommand, slowReport, SUPPORTED_COMMANDS, type Command } from './skills.js';
 
 // ---------------------------------------------------------------------------
-// Shape of the routed call
+// Routing
 // ---------------------------------------------------------------------------
 
 type Routed =
@@ -37,88 +33,93 @@ type Routed =
   | { kind: 'slow_report' }
   | { kind: 'unknown'; reason: string };
 
-function routeMessage(msg: Message): Routed {
-  for (const part of msg.parts) {
-    if (part.kind === 'data') {
-      const d = part.data as Record<string, unknown>;
-      const skillId = d['skillId'];
-      const args = (d['args'] as Record<string, unknown>) ?? {};
-      if (skillId === 'current_time') return { kind: 'current_time' };
-      if (skillId === 'slow_report') return { kind: 'slow_report' };
-      if (skillId === 'run_command') {
-        const cmd = args['command'];
-        if (typeof cmd === 'string' && SUPPORTED_COMMANDS.includes(cmd as Command)) {
-          return { kind: 'run_command', command: cmd as Command };
-        }
-        return {
-          kind: 'unknown',
-          reason: `run_command requires { command: ${SUPPORTED_COMMANDS.map((c) => `"${c}"`).join(' | ')} }`,
-        };
-      }
-    }
-    if (part.kind === 'text') {
-      // Fallback-tool invocations arrive here. We treat them as current_time.
-      return { kind: 'current_time' };
-    }
+const COMMAND_HELP = `run_command needs one of: ${SUPPORTED_COMMANDS.join(', ')}`;
+
+/** Find an allowlisted command named in free text. User text never reaches a shell. */
+function findCommand(text: string): Command | undefined {
+  const words = text.toLowerCase().split(/[^a-z]+/);
+  return SUPPORTED_COMMANDS.find((command) => words.includes(command));
+}
+
+function routeText(text: string): Routed {
+  const command = findCommand(text);
+  if (command) return { kind: 'run_command', command };
+  if (/\breport\b/i.test(text)) return { kind: 'slow_report' };
+  return { kind: 'current_time' };
+}
+
+function routeSkill(skillId: unknown, args: Record<string, unknown>): Routed {
+  if (skillId === 'current_time') return { kind: 'current_time' };
+  if (skillId === 'slow_report') return { kind: 'slow_report' };
+  if (skillId === 'run_command') {
+    const requested = [args['command'], args['message']]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ');
+    const command = findCommand(requested);
+    return command ? { kind: 'run_command', command } : { kind: 'unknown', reason: COMMAND_HELP };
   }
-  return { kind: 'unknown', reason: 'no recognized skill in message parts' };
+  return { kind: 'unknown', reason: `unknown skill ${JSON.stringify(skillId)}` };
+}
+
+function routeMessage(message: Message): Routed {
+  for (const { content } of message.parts) {
+    if (content?.$case === 'data') {
+      const data = (content.value ?? {}) as Record<string, unknown>;
+      const args = (data['args'] ?? {}) as Record<string, unknown>;
+      return routeSkill(data['skillId'], args);
+    }
+    if (content?.$case === 'text') return routeText(content.value);
+  }
+  return { kind: 'unknown', reason: 'the message has no text or data part' };
 }
 
 // ---------------------------------------------------------------------------
 // Event helpers
 // ---------------------------------------------------------------------------
 
-function textArtifact(text: string): Artifact {
-  return {
-    artifactId: randomUUID(),
-    parts: [{ kind: 'text', text }],
-  };
+function textPart(value: string): Part {
+  return { content: { $case: 'text', value }, metadata: undefined, filename: '', mediaType: '' };
 }
 
-function statusUpdate(
-  taskId: string,
-  contextId: string,
-  state: 'working' | 'completed' | 'failed',
-  note?: string,
-  final = false,
-): TaskStatusUpdateEvent {
-  return {
-    kind: 'status-update',
+function agentMessage(taskId: string, contextId: string, text: string): Message {
+  return Message.fromJSON({
+    messageId: randomUUID(),
+    role: 'ROLE_AGENT',
     taskId,
     contextId,
-    final,
+    parts: [{ text }],
+  });
+}
+
+function statusUpdate(taskId: string, contextId: string, state: TaskState, note?: string) {
+  return AgentEvent.statusUpdate({
+    taskId,
+    contextId,
+    metadata: undefined,
     status: {
       state,
-      ...(note
-        ? {
-            message: {
-              kind: 'message' as const,
-              messageId: randomUUID(),
-              role: 'agent' as const,
-              parts: [{ kind: 'text' as const, text: note }],
-              taskId,
-              contextId,
-            },
-          }
-        : {}),
+      message: note === undefined ? undefined : agentMessage(taskId, contextId, note),
       timestamp: new Date().toISOString(),
     },
-  };
+  });
 }
 
-function replyMessage(
-  contextId: string,
-  taskId: string,
-  text: string,
-): Message {
-  return {
-    kind: 'message',
-    messageId: randomUUID(),
-    role: 'agent',
-    parts: [{ kind: 'text', text }],
+function textArtifact(taskId: string, contextId: string, name: string, text: string) {
+  return AgentEvent.artifactUpdate({
     taskId,
     contextId,
-  };
+    append: false,
+    lastChunk: true,
+    metadata: undefined,
+    artifact: {
+      artifactId: randomUUID(),
+      name,
+      description: '',
+      parts: [textPart(text)],
+      metadata: undefined,
+      extensions: [],
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -126,124 +127,79 @@ function replyMessage(
 // ---------------------------------------------------------------------------
 
 export class SampleAgentExecutor implements AgentExecutor {
-  // Tracks in-flight tasks so cancelTask() can short-circuit the stream.
+  // Tracks cancelled tasks so execute() stops publishing for them.
   private readonly cancelled = new Set<string>();
 
   async execute(ctx: RequestContext, bus: ExecutionEventBus): Promise<void> {
-    const routed = routeMessage(ctx.userMessage);
+    const { taskId, contextId, userMessage } = ctx;
+    const routed = routeMessage(userMessage);
 
     // ---- Fast path: current_time replies immediately with a Message. No Task. ----
     if (routed.kind === 'current_time') {
-      bus.publish(replyMessage(ctx.contextId, ctx.taskId, currentTime()));
+      bus.publish(AgentEvent.message(agentMessage('', contextId, currentTime())));
       bus.finished();
       return;
     }
 
-    // ---- Error path: unknown routing. Also a plain Message, no Task. ----
+    // ---- Unroutable input: also a plain Message, no Task. ----
     if (routed.kind === 'unknown') {
       bus.publish(
-        replyMessage(
-          ctx.contextId,
-          ctx.taskId,
-          `sample-agent: ${routed.reason}`,
-        ),
+        AgentEvent.message(agentMessage('', contextId, `sample-agent: ${routed.reason}`)),
       );
       bus.finished();
       return;
     }
 
-    // ---- Task path: both run_command and slow_report. ----
-    // Emit initial Task in submitted state, then upgrade to working.
-    bus.publish({
-      kind: 'task',
-      id: ctx.taskId,
-      contextId: ctx.contextId,
-      status: {
-        state: 'submitted',
-        timestamp: new Date().toISOString(),
-      },
-    });
+    // ---- Task path: run_command and slow_report. ----
+    // The first event of a task run is always the Task itself.
+    bus.publish(
+      AgentEvent.task(
+        ctx.task ??
+          Task.fromJSON({
+            id: taskId,
+            contextId,
+            status: { state: 'TASK_STATE_SUBMITTED', timestamp: new Date().toISOString() },
+            history: [Message.toJSON(userMessage)],
+          }),
+      ),
+    );
 
+    const { TASK_STATE_WORKING, TASK_STATE_COMPLETED, TASK_STATE_FAILED } = TaskState;
     try {
       if (routed.kind === 'run_command') {
         bus.publish(
-          statusUpdate(
-            ctx.taskId,
-            ctx.contextId,
-            'working',
-            `running ${routed.command}`,
-          ),
+          statusUpdate(taskId, contextId, TASK_STATE_WORKING, `running ${routed.command}`),
         );
         const stdout = await runCommand(routed.command);
-        if (this.cancelled.has(ctx.taskId)) return;
-        bus.publish({
-          kind: 'artifact-update',
-          taskId: ctx.taskId,
-          contextId: ctx.contextId,
-          artifact: textArtifact(stdout),
-          lastChunk: true,
-        });
-        bus.publish(
-          statusUpdate(
-            ctx.taskId,
-            ctx.contextId,
-            'completed',
-            `finished ${routed.command}`,
-            true,
-          ),
-        );
+        if (this.cancelled.has(taskId)) return;
+        bus.publish(textArtifact(taskId, contextId, routed.command, stdout));
+        bus.publish(statusUpdate(taskId, contextId, TASK_STATE_COMPLETED));
       } else {
-        // slow_report — streaming progress.
-        const it = slowReport();
+        // slow_report — one working update per step, then the report.
+        const steps = slowReport();
         while (true) {
-          if (this.cancelled.has(ctx.taskId)) return;
-          const next = await it.next();
+          if (this.cancelled.has(taskId)) return;
+          const next = await steps.next();
           if (next.done) {
-            bus.publish({
-              kind: 'artifact-update',
-              taskId: ctx.taskId,
-              contextId: ctx.contextId,
-              artifact: textArtifact(next.value),
-              lastChunk: true,
-            });
-            bus.publish(
-              statusUpdate(
-                ctx.taskId,
-                ctx.contextId,
-                'completed',
-                'report ready',
-                true,
-              ),
-            );
+            bus.publish(textArtifact(taskId, contextId, 'report', next.value));
+            bus.publish(statusUpdate(taskId, contextId, TASK_STATE_COMPLETED));
             break;
           }
-          bus.publish(
-            statusUpdate(ctx.taskId, ctx.contextId, 'working', next.value),
-          );
+          bus.publish(statusUpdate(taskId, contextId, TASK_STATE_WORKING, next.value));
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      bus.publish(
-        statusUpdate(ctx.taskId, ctx.contextId, 'failed', msg, true),
-      );
+      const reason = err instanceof Error ? err.message : String(err);
+      bus.publish(statusUpdate(taskId, contextId, TASK_STATE_FAILED, reason));
     } finally {
-      bus.finished();
+      // cancelTask() already closed the bus for a cancelled task.
+      if (!this.cancelled.delete(taskId)) bus.finished();
     }
   }
 
   async cancelTask(taskId: string, bus: ExecutionEventBus): Promise<void> {
     this.cancelled.add(taskId);
-    bus.publish({
-      kind: 'status-update',
-      taskId,
-      contextId: taskId, // best-effort — real contextId is owned by the task
-      final: true,
-      status: {
-        state: 'canceled',
-        timestamp: new Date().toISOString(),
-      },
-    });
+    bus.publish(statusUpdate(taskId, '', TaskState.TASK_STATE_CANCELED));
     bus.finished();
   }
 }

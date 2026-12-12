@@ -1,54 +1,64 @@
 /**
- * Wire up full observability: pino logger with correlation IDs, telemetry
- * listener for structured events, and (optional) OpenTelemetry tracer.
+ * Observability: a structured pino logger with credential redaction,
+ * per-request correlation IDs, caller attribution on outgoing A2A messages,
+ * and (optionally) OpenTelemetry client spans.
  *
- * Run: `npx tsx examples/programmatic/observability.ts`
+ * Start the sample agent (`examples/sample-agent`), then run:
+ *   npx tsx examples/programmatic/observability.ts
+ *
+ * Logs are JSON lines on stderr; stdout carries the MCP stdio protocol. In
+ * your own project, import from `a2a-mcp-skillmap` instead of
+ * `../../src/index.js`.
  */
 
 import {
   createBridge,
-  DefaultA2ADispatcher,
-  createStdioAdapter,
   createLogger,
+  createStdioAdapter,
+  DefaultA2ADispatcher,
+  redactConfig,
+  validateConfig,
   withCorrelation,
-  Telemetry,
-  setOtelTracer,
-  type BridgeConfig,
 } from '../../src/index.js';
 
-// 1. Structured logger — credentials are redacted automatically.
-const logger = createLogger({ level: 'debug' });
-logger.info('bridge-start', 'starting a2a-mcp-skillmap');
-
-// 2. Telemetry listener — consume events without parsing logs.
-const telemetry = new Telemetry();
-telemetry.subscribe((event) => {
-  logger.info({ event }, 'telemetry');
+const config = validateConfig({
+  agents: [{ url: process.env['A2A_URL'] ?? 'http://127.0.0.1:4003' }],
+  logging: { level: 'debug' },
 });
 
-// 3. Optional OpenTelemetry tracer — uncomment when @opentelemetry/api is installed.
-// import { trace } from '@opentelemetry/api';
-// setOtelTracer(trace.getTracer('a2a-mcp-skillmap'));
+// 1. Structured logger. It writes to stderr and redacts credentials: the
+//    `token` below is logged as "[REDACTED]".
+const logger = createLogger({ level: config.logging.level });
+logger.info({ auth: { mode: 'bearer', token: 'not-logged' } }, 'redaction demo');
 
-// Demonstration: child logger bound to a correlation ID.
-const childLog = withCorrelation(logger, 'corr-demo-123');
-childLog.info('every log line from this child carries correlationId=corr-demo-123');
+// `redactConfig` gives a copy of the configuration that is safe to log.
+logger.info({ config: redactConfig(config) }, 'starting a2a-mcp-skillmap');
 
-const config: BridgeConfig = {
-  agents: [{ url: 'https://agent.example.com', auth: { mode: 'none' } }],
-  transport: 'stdio',
-  responseMode: 'structured',
-  syncBudgetMs: 30000,
-  taskRetentionMs: 3_600_000,
-  retry: { maxAttempts: 3, initialDelayMs: 500 },
-  logging: { level: 'debug' },
-};
+// 2. A child logger bound to a correlation ID: every line it writes carries
+//    `correlationId`. The bridge does the same for each tool invocation.
+const startup = withCorrelation(logger, 'startup');
+
+// 3. OpenTelemetry (optional peer dependency). With `@opentelemetry/api`
+//    installed and an SDK registered, add these two lines to get one CLIENT
+//    span per delegated A2A call, whose context is forwarded to the agent in
+//    the W3C `traceparent` header:
+//
+//      import { trace } from '@opentelemetry/api';
+//      setOtelTracer(trace.getTracer('a2a-mcp-skillmap'));   // from 'a2a-mcp-skillmap'
 
 const bridge = createBridge(config, {
-  dispatcher: new DefaultA2ADispatcher(),
+  // The dispatcher logs each outgoing A2A message at debug level. With
+  // `propagation.parentAgentId` it also names the caller in the A2A message
+  // metadata (`parent_agent_id`), so the agent can attribute the request.
+  dispatcher: new DefaultA2ADispatcher({
+    logger,
+    propagation: { forwardTraceContext: true, parentAgentId: 'observability-example' },
+  }),
 });
 
 await bridge.start();
+startup.info({ tools: bridge.engine.listTools().map((tool) => tool.name) }, 'bridge ready');
+
 const stdio = createStdioAdapter(bridge.engine);
 await stdio.start();
 
@@ -57,6 +67,3 @@ process.on('SIGINT', async () => {
   await bridge.stop();
   process.exit(0);
 });
-
-// Suppress the "setOtelTracer is unused" warning from the commented block above.
-void setOtelTracer;

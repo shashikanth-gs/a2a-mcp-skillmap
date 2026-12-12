@@ -1,0 +1,33 @@
+{
+  "agents": [
+    {
+      "name": "research",
+      "url": "https://research-agent.example.com",
+      "protocolVersion": "1.0",
+      "transport": "json-rpc",
+      "allowedHosts": ["rpc.research-agent.example.com:8443"],
+      "cardTimeoutMs": 5000,
+      "requestTimeoutMs": 120000,
+      "headers": {
+        "X-Tenant": "${RESEARCH_TENANT:-default}",
+        "X-Gateway-Key": "${GATEWAY_KEY}"
+      },
+      "auth": { "mode": "bearer", "token": "${RESEARCH_AGENT_TOKEN}" }
+    },
+    {
+      "name": "legacy",
+      "url": "https://legacy-agent.example.com",
+      "protocolVersion": "0.3",
+      "transport": "rest",
+      "requestTimeoutMs": 30000
+    }
+  ],
+  "requireAllAgents": true,
+  "cardRefreshMs": 300000,
+  "transport": "http",
+  "http": {
+    "port": 3000,
+    "stateful": true,
+    "inboundAuth": { "mode": "bearer", "token": "${MCP_BRIDGE_TOKEN}" }
+  }
+}

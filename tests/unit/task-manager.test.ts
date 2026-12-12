@@ -58,3 +58,55 @@ describe('TaskManager', () => {
     await expect(mgr.cancelTask('uuid')).rejects.toThrow();
   });
 });
+
+describe('TaskManager retention and capacity', () => {
+  it('evicts terminal tasks for capacity and never evicts a waiting task', () => {
+    const manager = new TaskManager({ maxTasks: 2 });
+    const first = manager.createTask('first', 'https://a.com', 'job');
+    const waiting = manager.createTask('second', 'https://a.com', 'job');
+    manager.updateTaskState(first.taskId, { newState: 'completed' });
+    manager.updateTaskState(waiting.taskId, { newState: 'input-required' });
+    manager.createTask('third', 'https://a.com', 'job');
+    expect(manager.wasEvicted(first.taskId)).toBe(true);
+    expect(manager.listTasks()).toHaveLength(2);
+    expect(manager.getTask(waiting.taskId)).toMatchObject({ state: 'input-required' });
+    expect(() => manager.createTask('overflow', 'https://a.com', 'job')).toThrow(
+      expect.objectContaining({ code: 'TASK_CAPACITY_EXCEEDED' }),
+    );
+  });
+
+  it('expires tasks on lookup and bounds expiration records', () => {
+    let now = 0;
+    const manager = new TaskManager({ maxTasks: 1, retentionMs: 10, clock: { now: () => now } });
+    const first = manager.createTask('first', 'https://a.com', 'job');
+    manager.updateTaskState(first.taskId, { newState: 'failed' });
+    now = 11;
+    expect(manager.getTask(first.taskId)).toBeUndefined();
+    expect(manager.wasEvicted(first.taskId)).toBe(true);
+    const next = manager.createTask('next', 'https://a.com', 'job');
+    manager.updateTaskState(next.taskId, { newState: 'cancelled' });
+    now = 22;
+    expect(manager.getTask(next.taskId)).toBeUndefined();
+    expect(manager.wasEvicted(first.taskId)).toBe(false);
+    expect(manager.wasEvicted(next.taskId)).toBe(true);
+  });
+});
+
+describe('TaskManager context lookups', () => {
+  it('looks up the latest non-expired task and scopes active work to the agent', () => {
+    let now = 1;
+    const manager = new TaskManager({ retentionMs: 10, clock: { now: () => now } });
+    const first = manager.createTask('first', 'https://a.com', 'job', 'context');
+    manager.updateTaskState(first.taskId, { newState: 'completed' });
+    now = 2;
+    const active = manager.createTask('second', 'https://b.com', 'job', 'context');
+    const update = manager.updateStatusMessage(active.taskId, 'working');
+    expect(update?.statusMessage).toBe('working');
+    expect(manager.findRunningByContext('context', 'https://a.com')).toBeUndefined();
+    expect(manager.findRunningByContext('context')).toEqual(update);
+    expect(manager.findLatestByContext('context')).toEqual(update);
+    expect(manager.updateStatusMessage(first.taskId, 'late')).toBeUndefined();
+    now = 20;
+    expect(manager.findLatestByContext('context')).toEqual(update);
+  });
+});

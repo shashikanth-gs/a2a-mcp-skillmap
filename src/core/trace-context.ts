@@ -33,7 +33,8 @@ export interface ParsedTraceparent {
 }
 
 const TRACEPARENT_V00 = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
-const TRACESTATE_MEMBER = /^[a-z][a-z0-9_\-*/]{0,255}(?:@[a-z][a-z0-9_\-*/]{0,13})?=[\x20-\x2b\x2d-\x3c\x3e-\x7e]{0,255}$/;
+const TRACESTATE_MEMBER =
+  /^[a-z][a-z0-9_\-*/]{0,255}(?:@[a-z][a-z0-9_\-*/]{0,13})?=[\x20-\x2b\x2d-\x3c\x3e-\x7e]{0,255}$/;
 
 /**
  * Strictly parse a `traceparent` value (W3C Trace Context, section 3.2).
@@ -47,7 +48,13 @@ export function parseTraceparent(value: unknown): ParsedTraceparent | undefined 
   const head = value.slice(0, 55);
   const m = TRACEPARENT_V00.exec(head);
   if (!m) return undefined;
-  const [, version, traceId, spanId, flags] = m as unknown as [string, string, string, string, string];
+  const [, version, traceId, spanId, flags] = m as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
   if (version === 'ff') return undefined;
   if (/^0+$/.test(traceId) || /^0+$/.test(spanId)) return undefined;
   if (value.length > 55) {
@@ -62,7 +69,10 @@ export function sanitizeTracestate(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > 512) return undefined;
-  const members = trimmed.split(',').map((m) => m.trim()).filter(Boolean);
+  const members = trimmed
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
   if (members.length === 0 || members.length > 32) return undefined;
   return members.every((m) => TRACESTATE_MEMBER.test(m)) ? members.join(',') : undefined;
 }
@@ -129,7 +139,8 @@ export function currentOutboundTrace(): TraceCarrier | undefined {
 const MAX_KEYS = 64;
 const MAX_BYTES = 8 * 1024;
 const KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
-const SECRET_KEY = /(pass(word|key|phrase)?|secret|token|authorization|api[-_.]?key|cookie|credential|private[-_.]?key)/i;
+const SECRET_KEY =
+  /(pass(word|key|phrase)?|secret|token|authorization|api[-_.]?key|cookie|credential|private[-_.]?key)/i;
 
 /**
  * Bound and scrub caller-supplied `propagated_metadata`: at most 64 keys and

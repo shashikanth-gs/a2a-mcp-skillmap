@@ -8,10 +8,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runCli } from '../../src/cli/index.js';
 import { AgentResolver } from '../../src/a2a/agent-resolver.js';
-import type {
-  A2ADispatcher,
-  A2ADispatchResponse,
-} from '../../src/core/invocation-runtime.js';
+import type { A2ADispatcher, A2ADispatchResponse } from '../../src/core/invocation-runtime.js';
 
 class Stub implements A2ADispatcher {
   async dispatch(): Promise<A2ADispatchResponse> {
@@ -32,11 +29,9 @@ const CARD = {
 
 describe('runCli — error paths', () => {
   it('exits(2) with a config-error message when no agents are supplied', async () => {
-    const exit = vi
-      .spyOn(process, 'exit')
-      .mockImplementation(((code?: number) => {
-        throw new Error(`exit:${code}`);
-      }) as never);
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit:${code}`);
+    }) as never);
     const writeErr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     try {
       await expect(runCli(['node', 'cli'], {})).rejects.toThrow(/exit:2/);
@@ -86,14 +81,7 @@ describe('runCli — stdio transport (skip start)', () => {
   it('constructs stdio adapter without hijacking STDIN', async () => {
     const resolver = new AgentResolver({ fetcher: async () => CARD });
     const handle = await runCli(
-      [
-        'node',
-        'cli',
-        '--a2a-url',
-        'https://agent-a.example.com',
-        '--transport',
-        'stdio',
-      ],
+      ['node', 'cli', '--a2a-url', 'https://agent-a.example.com', '--transport', 'stdio'],
       {},
       {
         bridgeOptions: {
