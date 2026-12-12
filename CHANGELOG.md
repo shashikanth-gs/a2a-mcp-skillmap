@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-07
+## [1.0.0] - 2026-12-12
 
 The first stable release. Skillmap is a standard MCP server on one side and a standard A2A client on the other: A2A v1.0 and v0.3, JSON-RPC and REST, streaming and non-streaming agents. From this version on, the CLI, the configuration schema, tool names and inputs, the result shape, the task states and the error codes are the public contract. Upgrading from 0.2.x: see the [migration guide](docs/migration-1.0.md).
 
