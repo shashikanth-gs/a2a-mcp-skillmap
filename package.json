@@ -1,6 +1,6 @@
 {
   "name": "a2a-mcp-skillmap",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server that turns each skill of any A2A agent into an MCP tool. A2A 1.0 and 0.3 over JSON-RPC and REST, stdio and Streamable HTTP, tasks, progress, cancel and sessions.",
   "type": "module",
   "bin": {
@@ -39,7 +39,7 @@
     "lint": "eslint . && tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts && npm run docs:generate",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepublishOnly": "npm run clean && npm run build",
     "test:e2e": "npm run build && vitest --run --config tests/e2e/vitest.config.ts",

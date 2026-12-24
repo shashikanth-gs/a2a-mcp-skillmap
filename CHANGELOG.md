@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+### Fixed
+
+- Send plain text to a skill that accepts text next to other input modes and has no `inputSchema`. Agents served by LangGraph's Agent Server list both `application/json` and `text/plain`; they were sent the `{ skillId, args }` data part, which they do not read, so the graph received no message.
+
 ## [1.0.0] - 2026-12-12
 
 The first stable release. Skillmap is a standard MCP server on one side and a standard A2A client on the other: A2A v1.0 and v0.3, JSON-RPC and REST, streaming and non-streaming agents. From this version on, the CLI, the configuration schema, tool names and inputs, the result shape, the task states and the error codes are the public contract. Upgrading from 0.2.x: see the [migration guide](docs/migration-1.0.md).
