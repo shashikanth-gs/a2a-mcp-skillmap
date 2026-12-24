@@ -38,16 +38,16 @@ The `initialize` result carries `instructions` for the calling model: how to con
 
 Every call becomes one A2A message with the role `user`, a new `messageId`, and the `contextId` of the session.
 
-| Case                                                                                                      | Parts of the message                                                            |
-| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| The skill has no `inputSchema` and accepts text only (its input modes are absent, `text` or `text/plain`) | One text part: the `message` argument                                           |
-| The `{prefix}__message` tool                                                                              | One text part: the `message` argument                                           |
-| Any other skill                                                                                           | One data part: `{ "skillId": "<skill id>", "args": { ...the tool arguments } }` |
-| `task_reply`                                                                                              | A text part for `message` and a data part for `data`, on the same task          |
+| Case                                                                                                            | Parts of the message                                                            |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| The skill has no `inputSchema` and accepts text (its input modes are absent, or include `text` or `text/plain`) | One text part: the `message` argument                                           |
+| The `{prefix}__message` tool                                                                                    | One text part: the `message` argument                                           |
+| Any other skill                                                                                                 | One data part: `{ "skillId": "<skill id>", "args": { ...the tool arguments } }` |
+| `task_reply`                                                                                                    | A text part for `message` and a data part for `data`, on the same task          |
 
 Two of these points are conventions of skillmap and not part of the A2A specification:
 
-- **The `{ skillId, args }` data part.** A2A does not define how a client names the skill it wants or passes typed arguments. Skillmap sends this data part for skills that take structured input; an agent needs to understand it to use the arguments. Text-only skills receive plain text, which every A2A agent understands.
+- **The `{ skillId, args }` data part.** A2A does not define how a client names the skill it wants or passes typed arguments. Skillmap sends this data part for skills that take structured input; an agent needs to understand it to use the arguments. A skill without an `inputSchema` that accepts text receives plain text, also when it lists other input modes next to it, as LangGraph does.
 - **`inputSchema` on a card skill.** The A2A `AgentSkill` has no field for an input schema. When a card skill carries an `inputSchema` (a JSON Schema object) anyway, skillmap uses it as the tool's input schema. The supported subset is `type` (`string`, `number`, `integer`, `boolean`, `null`, `object`, `array`), `properties`, `required`, `items` as one schema, `enum`, and boolean `additionalProperties`. A skill whose schema uses another construct is left out.
 
 ## Node.js API

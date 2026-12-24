@@ -40,16 +40,18 @@ import { requestSignature } from '../a2a/task-response.js';
  * Returns true when a skill should be invoked via a plain-text A2A part
  * rather than a structured data part. This applies when:
  *   - The skill declares no inputSchema (untyped), AND
- *   - The skill's inputModes are absent or exclusively plain text.
+ *   - The skill accepts plain text, or declares no inputModes at all.
  *
- * An absent inputModes list is treated as text-only: if the agent didn't
- * declare structured input modes, we assume it handles free-form text.
+ * A skill that accepts text next to other modes (LangGraph's Agent Server
+ * declares both `application/json` and `text/plain`) also gets text: its tool
+ * takes one `message` string, and only an agent that knows skillmap's
+ * `{ skillId, args }` convention can read the data part.
  */
-function isTextOnlySkill(skill: ResolvedSkill): boolean {
+function isTextSkill(skill: ResolvedSkill): boolean {
   if (skill.inputSchema) return false; // structured schema → use data part
   const modes = skill.inputModes;
   if (!modes || modes.length === 0) return true; // no modes declared → default to text
-  return modes.every((m) => m === 'text/plain' || m === 'text');
+  return modes.some((m) => m === 'text/plain' || m === 'text');
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +326,7 @@ export class InvocationRuntime {
         args: dispatchArgs,
         auth: this.lookup.authFor(source.agentUrl),
         correlationId,
-        fallback: isFallbackSkill(entry.skill) || isTextOnlySkill(entry.skill),
+        fallback: isFallbackSkill(entry.skill) || isTextSkill(entry.skill),
         contextId,
         signal: inFlight.signal,
         onProgress: context.onProgress

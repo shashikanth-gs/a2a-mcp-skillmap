@@ -209,6 +209,29 @@ describe('text-only skill dispatch', () => {
     expect(dispatcher.calls[0]!.fallback).toBe(true);
   });
 
+  it.each([
+    { inputModes: ['application/json', 'text/plain'], text: true },
+    { inputModes: ['application/json'], text: false },
+  ])(
+    'sends text=$text for a skill without inputSchema that accepts $inputModes',
+    async ({ inputModes, text }) => {
+      const dispatcher = new RecordingDispatcher();
+      const mixedCard = {
+        ...TEXT_ONLY_CARD,
+        skills: [{ id: 'graph', name: 'Graph', description: 'Run a graph', inputModes }],
+      };
+      const bridge = createBridge(textOnlyConfig(), {
+        dispatcher,
+        agentResolver: new AgentResolver({ fetcher: async () => mixedCard }),
+      });
+      await bridge.start();
+
+      await bridge.engine.callTool('splunk_agent__graph', { message: 'test' });
+
+      expect(dispatcher.calls[0]!.fallback).toBe(text);
+    },
+  );
+
   it('dispatches with fallback=false (data part) when skill has an inputSchema', async () => {
     const dispatcher = new RecordingDispatcher();
     const schemaCard = {
