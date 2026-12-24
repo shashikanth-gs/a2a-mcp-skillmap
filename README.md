@@ -22,7 +22,7 @@ Point it at an agent URL. It reads the agent card, registers one MCP tool per sk
 - **MCP.** stdio and Streamable HTTP, built on the official `@modelcontextprotocol/sdk` 1.32.2.
 - **Results.** Every result carries the answer in both `content` and `structuredContent`, so a client that reads either field gets it.
 - **Long tasks.** Progress while the call is open, a task handle when the work outlasts the sync budget, cancellation that reaches the agent, and replies to an agent that asks for input.
-- **Release.** 1.0.0, stable. The CLI, the configuration schema, tool names, the result shape and the error codes are the public contract; a breaking change needs a new major version.
+- **Release.** 1.0.1, stable. The CLI, the configuration schema, tool names, the result shape and the error codes are the public contract; a breaking change needs a new major version.
 - **Checked in CI.** The release gate runs lint, type checks, unit tests and the end-to-end suite on Linux with Node.js 20, 22 and 24. The compatibility workflow runs the end-to-end suite and installs the packed npm tarball on Linux, macOS and Windows with Node.js 20, 22 and 24. The end-to-end suite drives the built CLI against two independent A2A servers.
 - **Requirements.** Node.js >=20. MIT license.
 

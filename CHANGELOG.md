@@ -1,17 +1,17 @@
 # Changelog
 
-## 1.0.1
-
-### Patch Changes
-
-- 621923a: Send plain text to a skill that accepts text next to other input modes and has no `inputSchema`. Agents served by LangGraph's Agent Server list both `application/json` and `text/plain`; they were sent the `{ skillId, args }` data part, which they do not read, so the graph received no message.
-
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [1.0.1] - 2026-12-24
+
+### Fixed
+
+- Send plain text to a skill that accepts text next to other input modes and has no `inputSchema`. Agents served by LangGraph's Agent Server list both `application/json` and `text/plain`; they were sent the `{ skillId, args }` data part, which they do not read, so the graph received no message.
 
 ## [1.0.0] - 2026-12-12
 
